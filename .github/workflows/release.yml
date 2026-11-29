@@ -221,7 +221,10 @@ jobs:
       - name: Anchor checksums with OpenTimestamps
         run: |
           set -euo pipefail
-          uv tool install opentimestamps-client
+          # The runner has no uv by default and does not ship the OTS client:
+          # pipx installs it into its own venv without touching system Python.
+          python3 -m pip install --user --quiet pipx
+          python3 -m pipx install --quiet opentimestamps-client
           export PATH="$HOME/.local/bin:$PATH"
           ots stamp release-dist/SHA256SUMS
           ots info release-dist/SHA256SUMS.ots
