@@ -239,3 +239,16 @@ func TestCompactErrCollapsesHTMLErrorPage(t *testing.T) {
 type testError struct{ s string }
 
 func (e *testError) Error() string { return e.s }
+
+func TestStateHomeFallsBackUnderConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", filepath.Join(blocker, "state"))
+	t.Setenv("DYATEL_CONFIG_DIR", filepath.Join(dir, "config"))
+	if got, want := stateHome(), filepath.Join(configHome(), "state"); got != want {
+		t.Fatalf("stateHome = %q, want fallback %q", got, want)
+	}
+}

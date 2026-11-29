@@ -116,7 +116,18 @@ else
     src="$tmpdir/$asset"
 fi
 
-mkdir -p "$BIN_DIR"
+pick_bin_dir() {
+    want="$BIN_DIR"
+    for d in "$want" "$HOME/.local/bin" "$HOME/bin" "$HOME/.config/dyatel/bin"; do
+        if mkdir -p "$d" 2>/dev/null && [ -w "$d" ]; then
+            [ "$d" = "$want" ] || log "note: $want is not writable; using $d"
+            BIN_DIR="$d"
+            return 0
+        fi
+    done
+    die "no writable install directory (tried $want, ~/.local/bin, ~/bin, ~/.config/dyatel/bin)"
+}
+pick_bin_dir
 target="$BIN_DIR/dyatelctl"
 if [ -f "$target" ] && cmp -s "$src" "$target"; then
     log "already up to date: $target"
@@ -130,7 +141,7 @@ fi
 
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
-    *) log "note: add $BIN_DIR to PATH, e.g. echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile" ;;
+    *) log "note: add $BIN_DIR to PATH, e.g. echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.profile" ;;
 esac
 
 if [ "$RUN_SETUP" -eq 0 ] || [ $# -eq 0 ]; then
@@ -138,4 +149,4 @@ if [ "$RUN_SETUP" -eq 0 ] || [ $# -eq 0 ]; then
     exit 0
 fi
 
-exec "$target" setup "$@"
+exec "$target" setup --exec "$target" "$@"
