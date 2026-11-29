@@ -72,20 +72,24 @@ ansible-playbook playbooks/dyatel.yml -i inventory/dyatel/production.yml
 break-glass администратор), затем создать персональный токен во вкладке
 **Tokens**.
 
-### Шаг 3: Подключить свою машину (BYOK, root не нужен)
-На домашней машине за NAT сгенерируйте пару ключей локально и оставьте
-приватную половину у себя — демон видит только публичный ключ:
+### Шаг 3: Подключить свою машину (одна команда, без root)
+На домашней машине за NAT — выпустите PAT в панели (шаг 2) и вставьте его:
 
 ```bash
-export DYATEL_API=https://dyatel.<domain> DYATEL_TOKEN=dyatel_…   # из шага 2
-wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key
-dyatelctl hosts create --name my-mc --wg-pubkey "$(wg pubkey < ~/.config/dyatel.key)"
-dyatelctl up <host-id> --key ~/.config/dyatel.key                   # туннель в user space, без sudo
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
+  | sh -s -- --api https://dyatel.<domain> --token dyatel_…
 ```
 
-Приглашённый **потребитель** запускает тот же `up` с `--side consumer`:
-команда публикует форварды на его собственной машине и ходит к ним через
-туннель.
+Инсталлятор скачивает подписанный релиз, сверяет `SHA256SUMS`, генерирует
+BYOK-ключ локально, создаёт хост с именем машины, кэширует конфиг и форварды,
+проверяет handshake и ставит systemd **user**-сервис (`dyatel-up@<host>`),
+переживающий перезагрузку. `sudo` не нужен; для запуска до входа один раз
+выполните `sudo loginctl enable-linger $USER` (или передайте `--linger`).
+После этого сервер необязателен: клиент продолжает проброс из кэша, пока
+control plane недоступен.
+
+Приглашённый **потребитель** запускает тот же setup с
+`--host <имя> --side consumer` после регистрации своего ключа.
 
 ### Шаг 4: Опубликовать порт
 ```bash
@@ -100,11 +104,11 @@ dyatelctl forwards dns set <forward-id> mc1.<domain>   # необязатель�
 
 ### Standalone-установщик (legacy v1)
 
-`scripts/install.sh` остаётся для пары «один шлюз ↔ один узел», настроенной
+`scripts/install-legacy.sh` остаётся для пары «один шлюз ↔ один узел», настроенной
 вручную: без базы, без панели, без CLI и без управления DNS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/danyanadamu/Dyatel/main/scripts/install.sh | sudo bash -s -- --role gateway
+curl -fsSL https://raw.githubusercontent.com/danyanadamu/Dyatel/main/scripts/install-legacy.sh | sudo bash -s -- --role gateway
 ```
 
 Это путь до v2. Берите его только если control plane поднять негде: всё, что

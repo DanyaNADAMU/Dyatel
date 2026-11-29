@@ -41,6 +41,38 @@ Verify before trusting it: compare against the release's `SHA256SUMS`
 (or `gh attestation verify dyatelctl --repo DanyaNADAMU/Dyatel`). On a
 machine without root the binary also runs straight from `~/.local/bin`.
 
+## Fast path: one command
+
+The installer and `setup` fold the whole client checklist into one command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
+  | sh -s -- --api https://dyatel.<domain> --token dyatel_…   # PAT from the panel
+```
+
+It downloads the signed release and verifies `SHA256SUMS`, generates the BYOK
+keypair in `~/.config/dyatel/keys/<host>.key` (`0600`), creates a host named
+after the machine (or reuses one matching the key), caches the config and the
+forwards, proves the tunnel handshake, and installs
+`~/.config/systemd/user/dyatel-up@.service`. Enable it for this host with
+`systemctl --user enable --now dyatel-up@<host>` — `setup` does that already.
+
+- Reuse an existing host: add `--host <name>` (its private key must already be
+  on the machine, or pass `--key FILE`).
+- Consumer side: `--host <name> --side consumer` after the key is registered.
+- Boot without login: `--linger` (runs `sudo loginctl enable-linger` once) or
+  run that command yourself later; `setup` prints the hint otherwise.
+- No control plane at all: `--config <exported.conf>` and no token.
+- No service (just keys, cache and config): `--no-service`.
+
+The unit runs `dyatelctl up <host>`, reads the token from
+`~/.config/dyatel/env` (`0600`) and keeps forwarding from the local cache
+when the control plane is unreachable. Logs: `journalctl --user -u
+dyatel-up@<host> -f`.
+
+The sections below are the manual path, kept for rootful `wg-quick` setups and
+for understanding what `setup` did.
+
 ## 1. Client: expose a server behind CGNAT
 
 ### 1.1 Generate the keypair locally (BYOK)

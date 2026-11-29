@@ -54,14 +54,21 @@ func stateHome() string {
 	if v := os.Getenv("DYATEL_STATE_DIR"); v != "" {
 		return v
 	}
+	base := ""
 	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-		return filepath.Join(v, "dyatel")
+		base = v
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		base = filepath.Join(home, ".local", "state")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		home = "."
+	if base != "" {
+		dir := filepath.Join(base, "dyatel")
+		// Some homes carry a root-owned ~/.local (provisioned images); the
+		// config directory is already proven writable by the key and cache.
+		if err := os.MkdirAll(dir, 0o700); err == nil {
+			return dir
+		}
 	}
-	return filepath.Join(home, ".local", "state", "dyatel")
+	return filepath.Join(configHome(), "state")
 }
 
 func configPath(hostID string) string { return filepath.Join(configHome(), hostID+".conf") }

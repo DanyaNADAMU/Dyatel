@@ -321,3 +321,62 @@ func TestPublicKeyOfMatchesGenerate(t *testing.T) {
 		t.Fatal("invalid key accepted")
 	}
 }
+
+// TestWaitHandshake proves the setup preflight: an idle device is nudged into
+// a handshake and reports it, so `dyatelctl setup` can verify the tunnel
+// before installing the unit.
+func TestWaitHandshake(t *testing.T) {
+	proxerPriv, proxerPub, err := wireguard.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientPriv, clientPub, err := wireguard.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	psk, _ := wireguard.GeneratePSK()
+	proxer, err := Start(&Config{
+		PrivateKey: proxerPriv, Addresses: []string{"10.66.66.1"}, MTU: DefaultMTU,
+		PeerPublicKey: clientPub, PeerPSK: psk, AllowedIPs: []string{"10.66.66.25/32"},
+		Keepalive: 5, Endpoint: "127.0.0.1:47129", ListenPort: 47129,
+	}, "127.0.0.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxer.Close()
+	client, err := Start(&Config{
+		PrivateKey: clientPriv, Addresses: []string{"10.66.66.25"}, MTU: DefaultMTU,
+		PeerPublicKey: proxerPub, PeerPSK: psk, AllowedIPs: []string{"10.66.66.1/32"},
+		Keepalive: 5, Endpoint: "127.0.0.1:47129",
+	}, "127.0.0.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := client.WaitHandshake(ctx, 10*time.Second); err != nil {
+		t.Fatalf("wait handshake: %v", err)
+	}
+	ts, err := client.LastHandshake()
+	if err != nil || ts.IsZero() {
+		t.Fatalf("last handshake = %v, %v", ts, err)
+	}
+
+	// A peer that never answers must fail within the bound, not hang.
+	lone, err := Start(&Config{
+		PrivateKey: clientPriv, Addresses: []string{"10.66.66.30"}, MTU: DefaultMTU,
+		PeerPublicKey: proxerPub, PeerPSK: psk, AllowedIPs: []string{"10.66.66.99/32"},
+		Keepalive: 5, Endpoint: "127.0.0.1:47130",
+	}, "127.0.0.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lone.Close()
+	short, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer scancel()
+	if err := lone.WaitHandshake(short, 500*time.Millisecond); err == nil {
+		t.Fatal("a silent peer reported a handshake")
+	}
+}

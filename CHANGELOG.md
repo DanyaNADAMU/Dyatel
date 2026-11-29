@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.9.0] - 2026-11-29
+
+### Added
+- **`dyatelctl setup`**: one-command client bring-up without root. Generates
+  the BYOK keypair locally (`~/.config/dyatel/keys/<host>.key`, `0600`), reuses
+  or creates the host, primes the v2.8.0 cache, proves the handshake and
+  installs `dyatel-up@.service` as a systemd user unit. `--host`, `--side`,
+  `--linger`, `--no-service`, `--config` (offline) and `--key` cover the
+  edge cases; `systemctl --user` is used, so no `sudo` is involved.
+- **`scripts/install-client.sh`**: POSIX sh installer for Linux
+  amd64/arm64 (Debian, Ubuntu, Arch, CachyOS). Downloads the signed release,
+  verifies `SHA256SUMS` before installing to `~/.local/bin`, is idempotent
+  (re-running updates), and hands the remaining flags to `setup`.
+- Panel: **Connect machine** mints a PAT and prints the single install
+  command; each rendered config gains **Download config**, which writes one
+  Tier-0 file with the `# dyatel-forward:` directives.
+
+### Changed
+- `scripts/install.sh` is now `scripts/install-legacy.sh`: the v1
+  gateway/node script stays available, but no longer competes with the v2
+  client path for the obvious name.
+
 ## [v2.8.0] - 2026-11-29
 
 ### Added

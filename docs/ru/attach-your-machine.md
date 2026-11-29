@@ -43,6 +43,39 @@ dyatelctl --version
 `gh attestation verify dyatelctl --repo DanyaNADAMU/Dyatel`). На машине
 без root тот же бинарник работает прямо из `~/.local/bin`.
 
+## Быстрый путь: одна команда
+
+Инсталлятор и `setup` сворачивают весь чек-лист клиента в одну команду:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
+  | sh -s -- --api https://dyatel.<domain> --token dyatel_…   # PAT из панели
+```
+
+Команда скачивает подписанный релиз и сверяет `SHA256SUMS`, генерирует
+BYOK-ключ в `~/.config/dyatel/keys/<host>.key` (`0600`), создаёт хост с
+именем машины (или переиспользует совпадающий по ключу), кэширует конфиг и
+форварды, проверяет handshake и ставит
+`~/.config/systemd/user/dyatel-up@.service`. Включение для конкретного хоста —
+`systemctl --user enable --now dyatel-up@<host>` (`setup` делает это сам).
+
+- Переиспользовать существующий хост: `--host <имя>` (приватный ключ уже
+  должен быть на машине, либо передайте `--key FILE`).
+- Сторона потребителя: `--host <имя> --side consumer` после регистрации ключа.
+- Запуск до входа: `--linger` (один раз выполнит `sudo loginctl
+  enable-linger`) либо выполните это сами позже; иначе `setup` напечатает
+  подсказку.
+- Совсем без control plane: `--config <экспортированный.conf>` и без токена.
+- Без сервиса (только ключи, кэш и конфиг): `--no-service`.
+
+Юнит запускает `dyatelctl up <host>`, читает токен из
+`~/.config/dyatel/env` (`0600`) и продолжает проброс из локального кэша,
+когда control plane недоступен. Логи: `journalctl --user -u
+dyatel-up@<host> -f`.
+
+Ниже — ручной путь: он нужен для rootful `wg-quick` и чтобы понимать, что
+именно сделал `setup`.
+
 ## 1. Клиент: публикация сервера за CGNAT
 
 ### 1.1 Сгенерируйте ключи локально (BYOK)
