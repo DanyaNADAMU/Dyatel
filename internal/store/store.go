@@ -358,9 +358,13 @@ func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, label string,
 }
 
 func (s *Store) TokensByUser(ctx context.Context, userID uuid.UUID) ([]Token, error) {
+	// Revoked tokens are history, not inventory: the audit trail of a revoke
+	// lives in events. Listing them made an already-revoked credential look
+	// live, which is how three revoked tokens appeared to survive deletion.
 	rows, err := s.Pool.Query(ctx,
 		`SELECT id, label, created_at, last_used_at, revoked_at
-		 FROM tokens WHERE user_id=$1 ORDER BY created_at DESC`, userID)
+		 FROM tokens WHERE user_id=$1 AND revoked_at IS NULL
+		 ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
