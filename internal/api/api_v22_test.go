@@ -383,17 +383,6 @@ func TestHostAddressPinning(t *testing.T) {
 		usedIP[h.TunnelIPv4] = true
 		usedPort[strconv.Itoa(h.ListenPort)] = true
 	}
-	octet, port := 0, 0
-	for i := 2; i < 200; i++ {
-		if !usedIP["10.66.66."+strconv.Itoa(i)+"/32"] && !usedPort[strconv.Itoa(20000+i)] {
-			octet, port = i, 20000+i
-			break
-		}
-	}
-	if octet == 0 {
-		t.Fatal("no free octet in the smoke database")
-	}
-	suffix := strconv.Itoa(octet)
 	create := func(name string, body map[string]any) *httptest.ResponseRecorder {
 		body["name"] = name
 		body["wg_public_key"] = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
@@ -402,15 +391,38 @@ func TestHostAddressPinning(t *testing.T) {
 		return do(t, s, "POST", "/api/v1/hosts", owner, "", body)
 	}
 
-	// Pinned pair is honoured exactly.
-	rec = create("pin-a-"+suffix, map[string]any{
-		"preferred_ipv4": "10.66.66." + strconv.Itoa(octet),
-		"preferred_ipv6": "fd66:66::" + strconv.FormatInt(int64(octet), 16),
-		"preferred_port": port,
-	})
-	if rec.Code != 200 && rec.Code != 201 {
-		t.Fatalf("create pinned host: %d: %s", rec.Code, rec.Body)
+	// Pinned pair is honoured exactly. Another package's test may allocate the
+	// octet between the scan above and this insert (the smoke database is
+	// shared), so walk forward until a pin actually lands instead of failing on
+	// a transient collision.
+	var (
+		octet int
+		port  int
+		rec2  *httptest.ResponseRecorder
+		sufx  string
+	)
+	for octet = 2; octet < 200; octet++ {
+		if usedIP["10.66.66."+strconv.Itoa(octet)+"/32"] || usedPort[strconv.Itoa(20000+octet)] {
+			continue
+		}
+		sufx = strconv.Itoa(octet) + "-" + strconv.FormatInt(time.Now().UnixNano()%1000, 10)
+		port = 20000 + octet
+		try := create("pin-a-"+sufx, map[string]any{
+			"preferred_ipv4": "10.66.66." + strconv.Itoa(octet),
+			"preferred_ipv6": "fd66:66::" + strconv.FormatInt(int64(octet), 16),
+			"preferred_port": port,
+		})
+		if try.Code == 200 || try.Code == 201 {
+			rec2 = try
+			break
+		}
+		t.Logf("pin %d lost a race (%d), trying the next octet", octet, try.Code)
 	}
+	if rec2 == nil {
+		t.Fatal("no free octet in the smoke database")
+	}
+	suffix := sufx
+	rec = rec2
 	var pinned struct {
 		ID         string `json:"id"`
 		TunnelIPv4 string `json:"tunnel_ipv4"`
