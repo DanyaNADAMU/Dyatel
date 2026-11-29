@@ -27,7 +27,8 @@ var upCmd = &cobra.Command{
 		"Managed mode pulls the rendered config, the forwards and re-syncs them on\n" +
 		"a timer. Offline mode (--config) consumes a wg-quick file plus --forward\n" +
 		"specs, which keeps the Tier-0 path usable without any daemon.",
-	Args: cobra.ExactArgs(1),
+	// Offline mode needs no host: the config file carries everything.
+	Args: cobra.MaximumNArgs(1),
 	RunE: runUp,
 }
 
@@ -79,6 +80,9 @@ func runUp(cmd *cobra.Command, args []string) error {
 		}
 		pull = func(context.Context) ([]tunnel.Forward, error) { return fwds, nil }
 	} else {
+		if len(args) != 1 {
+			return fmt.Errorf("managed mode needs HOSTID (or pass --config for offline mode)")
+		}
 		c, err := clientFrom(cmd)
 		if err != nil {
 			return err
@@ -117,8 +121,11 @@ func runUp(cmd *cobra.Command, args []string) error {
 	defer runner.Close()
 	logf("tunnel up, proxer %s, address %s", runner.Endpoint(), strings.Join(cfg.Addresses, ", "))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Signals arrive as context cancellation; a test may also cancel through
+	// the command context, which keeps `up` embeddable and scriptable.
+	sigCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx := sigCtx
 
 	syncOnce := func() {
 		want, err := pull(ctx)

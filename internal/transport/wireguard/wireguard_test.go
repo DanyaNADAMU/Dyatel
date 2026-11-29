@@ -204,3 +204,44 @@ func TestRenderGWConfigEmptyClientKeyOmitsPeer(t *testing.T) {
 		t.Fatalf("peer rendered with empty client key:\n%s", cfg)
 	}
 }
+
+// TestRenderEndpointPrefersPublicIPv4 locks the fake-IP defence: a client
+// machine whose DNS answers 198.18.x.x for the API hostname must still be
+// handed the proxer's direct address.
+func TestRenderEndpointPrefersPublicIPv4(t *testing.T) {
+	w := testWG()
+	cfg4 := testCfg()
+	cfg4.PublicIPv4 = "195.58.153.219"
+	cfg4.PublicEndpointHost = "api.nada.mu"
+	w4 := New(cfg4)
+
+	h := testHost("myhost", "wireguard")
+	client, err := w4.RenderClientConfig(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(client), "Endpoint = 195.58.153.219:51820") ||
+		strings.Contains(string(client), "api.nada.mu") {
+		t.Fatalf("client endpoint ignored the public IPv4:\n%s", client)
+	}
+
+	pub := "cPubKey1234567890cPubKey1234567890cU="
+	v4, v6 := "10.66.66.3/32", "fd66:66::3/128"
+	h.ConsumerWGPublicKey, h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &pub, &v4, &v6
+	consumer, err := w4.RenderConsumerConfig(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(consumer), "Endpoint = 195.58.153.219:51820") {
+		t.Fatalf("consumer endpoint ignored the public IPv4:\n%s", consumer)
+	}
+
+	// Without a configured address the hostname is the fallback.
+	fallback, err := w.RenderClientConfig(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fallback), "Endpoint = dyatel.test.nada.mu:51820") {
+		t.Fatalf("expected the hostname fallback:\n%s", fallback)
+	}
+}

@@ -86,9 +86,13 @@ userspace-устройстве — без `/dev/net/tun`, без правки ф
 
 ```bash
 wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key   # BYOK-ключ
-# ...зарегистрируйте его публичную половину на хосте, затем:
+wg pubkey < ~/.config/dyatel.key        # именно это регистрируется на хосте (BYOK)
 dyatelctl up <host-id> --key ~/.config/dyatel.key
 ```
+
+Для приглашённого **потребителя** ключ сначала регистрируется:
+`dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < ключ)"`,
+после чего запускается та же команда `up`; демон отдаёт `/config/consumer`.
 
 `up` забирает отрендеренный конфиг, каждые 15 секунд пересинхронизирует
 опубликованные форварды и сам держит туннель; трафик форвардов приходит на

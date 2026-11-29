@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.6.1] - 2026-11-29
+
+### Fixed
+- **Offline mode was unavailable**: `dyatelctl up --config file.conf` rejected
+  its own documented form because the command demanded a `HOSTID`; managed
+  mode now asks for it explicitly and offline mode runs without it. The
+  command also honours its context, so it can be embedded and stopped
+  programmatically.
+- **UDP forwards leaked**: every tunnelled UDP flow kept a local socket and a
+  reader goroutine forever. Idle flows are now reaped after
+  `udpSessionIdle` (60s).
+- **Half-closed TCP streams were truncated**: a client that closed its write
+  side after sending the request could lose the response. Each direction now
+  closes only its own write side and the relay waits for both.
+- **`--endpoint` ignored in offline renders**: an explicit endpoint lost to
+  `DYATEL_PUBLIC_IPV4` from the environment; the flag wins now.
+- **`tunnel.PublicKeyOf` always failed**: it handed the hex form of a key to
+  the curve math that expects base64.
+
+### Added
+- Panel onboarding shows the rootless `dyatelctl up` path next to
+  `wg-quick`/`awg-quick`, for both the client and the consumer side.
+- Tests: UDP forward end to end for both transports, session reaping, public
+  key derivation, endpoint precedence over the public IPv4, offline CLI mode.
+
 ## [v2.6.0] - 2026-11-29
 
 ### Added

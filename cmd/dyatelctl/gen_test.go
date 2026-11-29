@@ -175,3 +175,21 @@ func TestGenErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestGenEndpointOverridesPublicIPv4: an explicit --endpoint must win over
+// DYATEL_PUBLIC_IPV4, otherwise offline renders against a lab address get the
+// production IP baked in.
+func TestGenEndpointOverridesPublicIPv4(t *testing.T) {
+	t.Setenv("DYATEL_PUBLIC_IPV4", "195.58.153.219")
+	t.Setenv("DYATEL_PUBLIC_ENDPOINT", "api.nada.mu")
+	out := gen(t, "wireguard", "--name", "demo", "--transport", "wireguard",
+		"--client-pubkey", "CLIENTPUB", "--endpoint", "10.0.40.21")
+	for _, want := range []string{"Endpoint = 10.0.40.21:51820"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "195.58.153.219") {
+		t.Errorf("public IPv4 leaked despite --endpoint:\n%s", out)
+	}
+}

@@ -756,6 +756,18 @@ function Onboarding({ host, side }: { host: Host; side: "client" | "consumer" })
   const cfgDir = host.transport === "amneziawg" ? "/etc/amnezia/amneziawg" : "/etc/wireguard";
   const keyFile = side === "client" ? "/etc/dyatel-client.key" : "/etc/dyatel-consumer.key";
   const confName = side === "client" ? host.name : `${host.name}-consumer`;
+  // Two paths: classic root-only wg-quick, and the rootless `up` that needs
+  // no privileges at all — the latter is what most machines behind NAT need.
+  const rootlessKey = side === "client" ? "~/.config/dyatel.key" : "~/.config/dyatel-consumer.key";
+  const rootless = [
+    `# rootless: no root, no wg-quick, no firewall changes`,
+    `${tool} genkey > ${rootlessKey} && chmod 600 ${rootlessKey}`,
+    `${tool} pubkey < ${rootlessKey}   # register this public key`,
+    ...(side === "consumer"
+      ? [`dyatelctl --api https://${location.host} hosts register-consumer-key ${host.id} --wg-pubkey "$(${tool} pubkey < ${rootlessKey})"`]
+      : []),
+    `dyatelctl --api https://${location.host} up ${host.id} --key ${rootlessKey}`,
+  ].join("\n");
   const lines = [
     `# 1. generate your keypair locally (private key never leaves this machine)`,
     `${tool} genkey | tee ${keyFile} | ${tool} pubkey`,
@@ -788,6 +800,15 @@ function Onboarding({ host, side }: { host: Host; side: "client" | "consumer" })
             {copied === `${host.id}-${side}` ? t.copied : t.copy}
           </button>
           <pre className="code">{lines}</pre>
+        </div>
+        <div className="relative">
+          <button
+            className="absolute right-2 top-2 rounded bg-emerald-700 text-white px-2 py-1 text-xs hover:bg-emerald-600"
+            onClick={() => copy(rootless, `${host.id}-${side}-rootless`)}
+          >
+            {copied === `${host.id}-${side}-rootless` ? t.copied : t.copy}
+          </button>
+          <pre className="code">{rootless}</pre>
         </div>
         <p className="text-xs opacity-60">
           {t.publicEndpoint}: <code>{host.endpoint ?? t.daemonCfgDefault}</code> · {t.listenPort}{" "}

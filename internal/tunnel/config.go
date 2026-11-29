@@ -204,15 +204,11 @@ func keyHex(b64 string) (string, error) {
 }
 
 // PublicKeyOf derives the base64 public key of a private key, so the CLI can
-// show what the daemon sees without shelling out to `wg`.
+// print what the daemon will register without shelling out to `wg`. The curve
+// math needs the decoded 32 bytes, not their hex form.
 func PublicKeyOf(privateB64 string) (string, error) {
-	priv, err := keyHex(privateB64)
-	if err != nil {
+	if _, err := keyHex(privateB64); err != nil {
 		return "", err
 	}
-	pub, err := wireguard.PublicKey(priv)
-	if err != nil {
-		return "", err
-	}
-	return pub, nil
+	return wireguard.PublicKey(privateB64)
 }

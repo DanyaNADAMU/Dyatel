@@ -84,9 +84,13 @@ userspace device — no `/dev/net/tun`, no firewall edits, no `sudo`.
 
 ```bash
 wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key   # BYOK key
-# ...register its public half on the host, then:
+wg pubkey < ~/.config/dyatel.key        # this is what the host registers (BYOK)
 dyatelctl up <host-id> --key ~/.config/dyatel.key
 ```
+
+For an invited **consumer** the key is registered first:
+`dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < key)"`,
+then the same `up` command runs; the daemon serves `/config/consumer`.
 
 `up` pulls the rendered config, re-syncs the published forwards every 15s and
 keeps the tunnel alive on its own; forwards are bridged to `127.0.0.1:<target>`

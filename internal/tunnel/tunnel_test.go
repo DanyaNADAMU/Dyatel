@@ -129,3 +129,134 @@ func awgMap(rendered string) map[string]string {
 	}
 	return out
 }
+
+// TestNetstackUDPForward proves the UDP path (game traffic is often UDP): the
+// proxer sends datagrams into the tunnel, a local UDP service answers, and the
+// reply must reach the sender — for both transports.
+func TestNetstackUDPForward(t *testing.T) {
+	for _, transport := range []string{"wireguard", "amneziawg"} {
+		t.Run(transport, func(t *testing.T) {
+			proxerPriv, proxerPub, _ := wireguard.GenerateKeypair()
+			clientPriv, clientPub, _ := wireguard.GenerateKeypair()
+			psk, _ := wireguard.GeneratePSK()
+			awg := map[string]string{}
+			if transport == "amneziawg" {
+				awg = awgMap(wireguard.DefaultAWGParams().Render())
+			}
+			gw, cl := "10.66.66.1", "10.66.66.25"
+			if transport == "amneziawg" {
+				gw, cl = "10.77.77.1", "10.77.77.25"
+			}
+
+			// A local UDP echo: what a proxer-side game server looks like here.
+			svc, err := net.ListenPacket("udp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer svc.Close()
+			go func() {
+				buf := make([]byte, 2048)
+				for {
+					n, addr, err := svc.ReadFrom(buf)
+					if err != nil {
+						return
+					}
+					_, _ = svc.WriteTo(append([]byte("echo:"), buf[:n]...), addr)
+				}
+			}()
+			_, portStr, _ := strings.Cut(svc.LocalAddr().String(), ":")
+			port, _ := strconv.Atoi(portStr)
+
+			proxer, err := Start(&Config{
+				PrivateKey: proxerPriv, Addresses: []string{gw}, MTU: 1420, AWG: awg,
+				PeerPublicKey: clientPub, PeerPSK: psk, AllowedIPs: []string{cl + "/32"},
+				Keepalive: 5, Endpoint: "127.0.0.1:47113", ListenPort: 47113,
+			}, cl, nil)
+			if err != nil {
+				t.Fatalf("proxer: %v", err)
+			}
+			defer proxer.Close()
+			client, err := Start(&Config{
+				PrivateKey: clientPriv, Addresses: []string{cl}, MTU: 1420, AWG: awg,
+				PeerPublicKey: proxerPub, PeerPSK: psk, AllowedIPs: []string{gw + "/32"},
+				Keepalive: 5, Endpoint: "127.0.0.1:47113",
+			}, "127.0.0.1", nil)
+			if err != nil {
+				t.Fatalf("client: %v", err)
+			}
+			defer client.Close()
+			if err := client.SyncForwards(context.Background(), []Forward{{Proto: "udp", TargetPort: port}}); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			time.Sleep(200 * time.Millisecond)
+
+			deadline := time.Now().Add(10 * time.Second)
+			var lastErr error
+			for time.Now().Before(deadline) {
+				conn, err := proxer.DialUDP(net.JoinHostPort(cl, strconv.Itoa(port)))
+				if err != nil {
+					lastErr = err
+					time.Sleep(200 * time.Millisecond)
+					continue
+				}
+				_, _ = conn.Write([]byte("ping"))
+				_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+				buf := make([]byte, 128)
+				n, err := conn.Read(buf)
+				_ = conn.Close()
+				if err == nil {
+					if string(buf[:n]) != "echo:ping" {
+						t.Fatalf("unexpected udp answer %q", buf[:n])
+					}
+					return
+				}
+				lastErr = err
+			}
+			t.Fatalf("udp forward unreachable: %v", lastErr)
+		})
+	}
+}
+
+// TestReapDropsIdleSessions guards the leak fix: quiet UDP flows must lose
+// their local socket instead of accumulating until the process restarts.
+func TestReapDropsIdleSessions(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	ul := &udpListener{sessions: map[string]*udpSession{}}
+	stale := &udpSession{conn: a, lastUse: time.Now().Add(-2 * udpSessionIdle)}
+	fresh := &udpSession{conn: b, lastUse: time.Now()}
+	ul.sessions["stale"] = stale
+	ul.sessions["fresh"] = fresh
+
+	stop := make(chan struct{})
+	go ul.reap(stop)
+	time.Sleep(udpSessionIdle/4 + 100*time.Millisecond)
+	close(stop)
+
+	ul.mu.Lock()
+	defer ul.mu.Unlock()
+	if _, ok := ul.sessions["stale"]; ok {
+		t.Fatal("idle session survived the reaper")
+	}
+	if _, ok := ul.sessions["fresh"]; !ok {
+		t.Fatal("active session was reaped")
+	}
+}
+
+func TestPublicKeyOfMatchesGenerate(t *testing.T) {
+	priv, pub, err := wireguard.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := PublicKeyOf(priv)
+	if err != nil {
+		t.Fatalf("PublicKeyOf(%q): %v", priv, err)
+	}
+	if got != pub {
+		t.Fatalf("public key mismatch: %q != %q", got, pub)
+	}
+	if _, err := PublicKeyOf("not-a-key"); err == nil {
+		t.Fatal("invalid key accepted")
+	}
+}
