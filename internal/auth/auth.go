@@ -48,9 +48,32 @@ type Identity struct {
 	User       *store.User
 	AuthMethod string // oidc | pat | fallback
 	IsAdmin    bool
+	// Scope is the credential's reach, not the user's. Everyone else
+	// (OIDC, fallback admin) is full; only a host_read PAT is narrowed.
+	Scope  string
+	HostID *uuid.UUID
+}
+
+// IsHostScoped reports whether this credential is limited to one host.
+func (i Identity) IsHostScoped() bool {
+	return i.Scope == store.TokenScopeHostRead && i.HostID != nil
+}
+
+// ScopeName normalises the empty scope of non-PAT identities to "full".
+func (i Identity) ScopeName() string {
+	if i.Scope == "" {
+		return store.TokenScopeFull
+	}
+	return i.Scope
 }
 
 func (i Identity) CanSeeHost(h store.Host) bool {
+	// A scoped token can never exceed its binding, even when its owner is an
+	// admin: scope is a property of the credential, not of the person.
+	if i.IsHostScoped() {
+		return h.ID == *i.HostID && i.User != nil &&
+			(i.IsAdmin || h.OwnerID == i.User.ID || h.ConsumerID == i.User.ID)
+	}
 	if i.IsAdmin {
 		return true
 	}
@@ -125,18 +148,19 @@ func (a *Authenticator) Authenticate(r *http.Request) (Identity, error) {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer dyatel_") {
 		tok := strings.TrimPrefix(h, "Bearer ")
 		row := a.st.Pool.QueryRow(r.Context(),
-			`SELECT t.id, t.user_id, u.authentik_sub, u.display_name, u.is_admin
+			`SELECT t.id, t.user_id, u.authentik_sub, u.display_name, u.is_admin, t.scope, t.host_id
 			 FROM tokens t JOIN users u ON u.id = t.user_id
 			 WHERE t.secret_hash = $1 AND t.revoked_at IS NULL`, HashToken(tok))
-		var tid, id, sub, name string
+		var tid, id, sub, name, scope string
 		var admin bool
-		if err := row.Scan(&tid, &id, &sub, &name, &admin); err != nil {
+		var hostID *uuid.UUID
+		if err := row.Scan(&tid, &id, &sub, &name, &admin, &scope, &hostID); err != nil {
 			return anon, fmt.Errorf("bad token")
 		}
 		uid := uuid.MustParse(id)
 		a.st.TouchToken(r.Context(), uuid.MustParse(tid))
 		return Identity{User: &store.User{ID: uid, AuthentikSub: sub, DisplayName: name, IsAdmin: admin},
-			AuthMethod: "pat", IsAdmin: admin}, nil
+			AuthMethod: "pat", IsAdmin: admin, Scope: scope, HostID: hostID}, nil
 	}
 
 	// 4. Trusted-sub header (nginx auth_request / oauth2-proxy style). Off by

@@ -99,9 +99,10 @@ const dict = {
     connectMachine: "Connect machine",
     hideConnectMachine: "Hide command",
     connectMachineHint:
-      "Mints a personal access token and prints one command for the machine behind NAT. It generates its key locally, creates a host named after itself and installs a systemd user service — no root.",
+      "Mints a bootstrap token and prints one command for the machine behind NAT. During setup the machine generates its key locally, creates a host named after itself, exchanges the bootstrap token for a read-only runtime token bound to that host, and installs a systemd user service — no root.",
     generateCommand: "Generate command",
-    tokenShownOnce: "The token is shown once. Revoke it under Tokens once the machine is set up.",
+    tokenShownOnce:
+      "The bootstrap token is shown once. Setup stores only a read-only, host-bound runtime token on the machine, so you can revoke this bootstrap token under Tokens as soon as setup finishes.",
     downloadConfig: "Download config",
     consumerBringUpTitle: "Consumer bring-up instructions",
     publicEndpoint: "Public endpoint",
@@ -116,7 +117,13 @@ const dict = {
     dismiss: "dismiss",
     noTokens: "No tokens yet.",
     thLabel: "Label",
+    thScope: "Scope",
     thState: "State",
+    scopeFull: "full (account)",
+    scopeHostRead: "host_read (one host, read-only)",
+    pickHost: "Choose a host…",
+    scopeHint:
+      "full tokens manage the account; host_read tokens are the runtime credential for one machine and can only read that host's config and forwards.",
     thLastUsed: "Last used",
     thCreated: "Created",
     stateRevoked: "revoked",
@@ -232,9 +239,10 @@ const dict = {
     connectMachine: "Подключить машину",
     hideConnectMachine: "Скрыть команду",
     connectMachineHint:
-      "Выпускает персональный токен и печатает одну команду для машины за NAT. Она сама генерирует ключ, создаёт хост с именем машины и ставит systemd user-сервис — без root.",
+      "Выпускает bootstrap-токен и печатает одну команду для машины за NAT. При setup машина сама генерирует ключ, создаёт хост с именем машины, обменивает bootstrap-токен на read-only runtime-токен, привязанный к этому хосту, и ставит systemd user-сервис — без root.",
     generateCommand: "Сгенерировать команду",
-    tokenShownOnce: "Токен показывается один раз. После настройки машины отзовите его в разделе «Токены».",
+    tokenShownOnce:
+      "Bootstrap-токен показывается один раз. На машине сохраняется только read-only runtime-токен, привязанный к её хосту, поэтому bootstrap-токен можно отозвать в разделе «Токены» сразу после setup.",
     downloadConfig: "Скачать конфиг",
     consumerBringUpTitle: "Инструкция для потребителя",
     publicEndpoint: "Публичный endpoint",
@@ -249,7 +257,13 @@ const dict = {
     dismiss: "скрыть",
     noTokens: "Токенов пока нет.",
     thLabel: "Метка",
+    thScope: "Область",
     thState: "Статус",
+    scopeFull: "full (аккаунт)",
+    scopeHostRead: "host_read (один хост, только чтение)",
+    pickHost: "Выберите хост…",
+    scopeHint:
+      "Токены full управляют аккаунтом; host_read — runtime-токен одной машины: он читает только конфиг и форварды своего хоста.",
     thLastUsed: "Последнее использование",
     thCreated: "Создан",
     stateRevoked: "отозван",

@@ -341,16 +341,29 @@ func (s *Store) UsedTunnelIPs(ctx context.Context, node string) (map[string]bool
 type Token struct {
 	ID         uuid.UUID  `json:"id"`
 	Label      string     `json:"label"`
+	Scope      string     `json:"scope"`
+	HostID     *uuid.UUID `json:"host_id,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 }
 
-func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, label string, hash []byte) (*Token, error) {
-	t := &Token{Label: label}
+// Token scopes (migration 0007). Full is the account-level credential; a
+// host_read token is the runtime credential of one client machine.
+const (
+	TokenScopeFull     = "full"
+	TokenScopeHostRead = "host_read"
+)
+
+func (s *Store) CreateToken(ctx context.Context, userID uuid.UUID, label, scope string, hostID *uuid.UUID, hash []byte) (*Token, error) {
+	if scope == "" {
+		scope = TokenScopeFull
+	}
+	t := &Token{Label: label, Scope: scope, HostID: hostID}
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO tokens (user_id, secret_hash, label) VALUES ($1,$2,$3)
-		 RETURNING id, created_at`, userID, hash, label).Scan(&t.ID, &t.CreatedAt)
+		`INSERT INTO tokens (user_id, secret_hash, label, scope, host_id)
+		 VALUES ($1,$2,$3,$4,$5)
+		 RETURNING id, created_at`, userID, hash, label, scope, hostID).Scan(&t.ID, &t.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +375,7 @@ func (s *Store) TokensByUser(ctx context.Context, userID uuid.UUID) ([]Token, er
 	// lives in events. Listing them made an already-revoked credential look
 	// live, which is how three revoked tokens appeared to survive deletion.
 	rows, err := s.Pool.Query(ctx,
-		`SELECT id, label, created_at, last_used_at, revoked_at
+		`SELECT id, label, scope, host_id, created_at, last_used_at, revoked_at
 		 FROM tokens WHERE user_id=$1 AND revoked_at IS NULL
 		 ORDER BY created_at DESC`, userID)
 	if err != nil {
@@ -372,7 +385,7 @@ func (s *Store) TokensByUser(ctx context.Context, userID uuid.UUID) ([]Token, er
 	out := []Token{}
 	for rows.Next() {
 		var t Token
-		if err := rows.Scan(&t.ID, &t.Label, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Label, &t.Scope, &t.HostID, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, t)

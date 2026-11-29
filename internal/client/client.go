@@ -131,6 +131,8 @@ type Me struct {
 	Name    string `json:"name"`
 	IsAdmin bool   `json:"is_admin"`
 	Auth    string `json:"auth"`
+	Scope   string `json:"scope,omitempty"`
+	HostID  string `json:"host_id,omitempty"`
 }
 
 func (c *Client) Me() (Me, error) {
@@ -151,6 +153,8 @@ func (c *Client) Status() ([]byte, error) {
 type Token struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
+	Scope      string `json:"scope,omitempty"`
+	HostID     string `json:"host_id,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	LastUsedAt string `json:"last_used_at,omitempty"`
 	RevokedAt  string `json:"revoked_at,omitempty"`
@@ -159,8 +163,21 @@ type Token struct {
 	Secret string `json:"token,omitempty"`
 }
 
+// CreateTokenRequest describes the optional narrowing of a PAT. Scope and
+// HostID are omitted on the wire when empty, so the historical full token
+// request is byte-identical to before migration 0007.
+type CreateTokenRequest struct {
+	Label  string `json:"label"`
+	Scope  string `json:"scope,omitempty"`
+	HostID string `json:"host_id,omitempty"`
+}
+
 func (c *Client) CreateToken(label string) (Token, error) {
-	raw, err := c.Do(http.MethodPost, "/tokens", map[string]string{"label": label})
+	return c.CreateTokenWithScope(CreateTokenRequest{Label: label})
+}
+
+func (c *Client) CreateTokenWithScope(req CreateTokenRequest) (Token, error) {
+	raw, err := c.Do(http.MethodPost, "/tokens", req)
 	if err != nil {
 		return Token{}, err
 	}

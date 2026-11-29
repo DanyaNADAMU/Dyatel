@@ -10,11 +10,19 @@ export default function Tokens() {
   const { t } = useI18n();
   const qc = useQueryClient();
   const tokens = useQuery({ queryKey: ["tokens"], queryFn: api.tokens });
+  const hosts = useQuery({ queryKey: ["hosts"], queryFn: api.hosts });
   const [label, setLabel] = useState("");
+  const [scope, setScope] = useState<"full" | "host_read">("full");
+  const [hostId, setHostId] = useState("");
   const [minted, setMinted] = useState<{ label: string; token: string } | null>(null);
 
+  const needsHost = scope === "host_read";
   const create = useMutation({
-    mutationFn: () => api.createToken(label.trim()),
+    mutationFn: () =>
+      api.createToken(
+        label.trim(),
+        needsHost ? { scope, host_id: hostId } : { scope },
+      ),
     onSuccess: (tok) => {
       setLabel("");
       if (tok.token) setMinted({ label: tok.label, token: tok.token });
@@ -39,7 +47,7 @@ export default function Tokens() {
         className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (label.trim()) create.mutate();
+          if (label.trim() && (!needsHost || hostId)) create.mutate();
         }}
       >
         <input
@@ -48,14 +56,41 @@ export default function Tokens() {
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />
+        <select
+          className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          value={scope}
+          onChange={(e) => {
+            const next = e.target.value as "full" | "host_read";
+            setScope(next);
+            if (next === "full") setHostId("");
+          }}
+        >
+          <option value="full">{t.scopeFull}</option>
+          <option value="host_read">{t.scopeHostRead}</option>
+        </select>
+        {needsHost && (
+          <select
+            className="min-w-40 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            value={hostId}
+            onChange={(e) => setHostId(e.target.value)}
+          >
+            <option value="">{t.pickHost}</option>
+            {(hosts.data ?? []).map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50"
           type="submit"
-          disabled={create.isPending || !label.trim()}
+          disabled={create.isPending || !label.trim() || (needsHost && !hostId)}
         >
           {t.mintToken}
         </button>
       </form>
+      <p className="text-xs opacity-60">{t.scopeHint}</p>
       {create.isError && <p className="text-xs text-red-600">{String(create.error.message)}</p>}
 
       {minted && (
@@ -88,6 +123,8 @@ export default function Tokens() {
           <thead className="text-left text-xs opacity-60">
             <tr>
               <th className="py-2 pr-4 font-normal">{t.thLabel}</th>
+              <th className="py-2 pr-4 font-normal">{t.thScope}</th>
+              <th className="py-2 pr-4 font-normal">{t.thHost}</th>
               <th className="py-2 pr-4 font-normal">{t.thState}</th>
               <th className="py-2 pr-4 font-normal">{t.thLastUsed}</th>
               <th className="py-2 pr-4 font-normal">{t.thCreated}</th>
@@ -98,6 +135,14 @@ export default function Tokens() {
             {tokens.data.map((tok) => (
               <tr key={tok.id} className="border-t border-zinc-100 dark:border-zinc-800">
                 <td className="py-1.5 pr-4 font-medium">{tok.label}</td>
+                <td className="py-1.5 pr-4 opacity-80">
+                  {tok.scope === "host_read" ? t.scopeHostRead : t.scopeFull}
+                </td>
+                <td className="py-1.5 pr-4 opacity-70">
+                  {tok.host_id
+                    ? (hosts.data?.find((h) => h.id === tok.host_id)?.name ?? tok.host_id)
+                    : "—"}
+                </td>
                 <td className="py-1.5 pr-4">
                   {tok.revoked_at ? (
                     <span className="text-zinc-500">{t.stateRevoked}</span>

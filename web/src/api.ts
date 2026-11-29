@@ -108,8 +108,13 @@ export const api = {
   reconcile: () => req<{ reconcile_queued: boolean }>("/reconcile", { method: "POST" }),
   // Token lifecycle: the secret comes back only in create.
   tokens: () => req<Token[]>("/tokens/"),
-  createToken: (label: string) =>
-    req<Token>("/tokens/", { method: "POST", body: JSON.stringify({ label }) }),
+  // Scope/host are omitted unless narrowing, so a plain mint request stays
+  // byte-identical to the historical one.
+  createToken: (label: string, opts?: { scope?: string; host_id?: string }) =>
+    req<Token>("/tokens/", {
+      method: "POST",
+      body: JSON.stringify({ label, ...(opts ?? {}) }),
+    }),
   revokeToken: (id: string) => req<void>(`/tokens/${id}`, { method: "DELETE" }),
   // Invitation directory: the panel never asks a human for a raw UUID.
   users: (q = "") => req<UserInfo[]>(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),

@@ -38,6 +38,8 @@ func init() {
 		tokensCmd, usersCmd, eventsCmd, reconcileCmd)
 	tokensCmd.AddCommand(tokensCreateCmd, tokensListCmd, tokensRmCmd)
 	tokensCreateCmd.Flags().String("label", "", "human label shown in `tokens list` (laptop, vps, ci)")
+	tokensCreateCmd.Flags().String("scope", "full", "token reach: full (account) or host_read (one host, read-only)")
+	tokensCreateCmd.Flags().String("host", "", "host id or name to bind when --scope host_read")
 	usersCmd.AddCommand(usersListCmd)
 	eventsCmd.Flags().Int("limit", 50, "max rows (1-500)")
 }

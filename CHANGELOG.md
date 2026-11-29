@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.10.0] - 2026-11-29
+
+### Added
+- **Host-scoped runtime tokens**: `tokens` gains `scope` (`full` | `host_read`)
+  and `host_id` (migration `0007`). A `host_read` token can only `GET` its own
+  host, the rendered config and its forwards (`/me` and the filtered host list
+  included); every other method or path answers `403`, even for an admin,
+  because scope belongs to the credential. `POST /api/v1/tokens` accepts
+  `{scope, host_id}` and validates the binding (`owner`, `consumer` or admin).
+- `dyatelctl tokens create --scope host_read --host <id|name>`; `tokens list`
+  shows `SCOPE`/`HOST`, and `dyatelctl me` reports the credential's scope.
+- `dyatelctl setup` exchanges a full bootstrap PAT for a `host_read` token
+  bound to the new host and stores only that in `~/.config/dyatel/env`
+  (`0600`). A token already scoped to the same host is reused, so setup stays
+  idempotent; a failed exchange keeps the bootstrap token and warns.
+- Panel: token scope selector and host picker in the mint form, `SCOPE`/`HOST`
+  columns, and a "Connect machine" note explaining that the bootstrap token can
+  be revoked once setup has narrowed the credential.
+
 ## [v2.9.0] - 2026-11-29
 
 ### Added

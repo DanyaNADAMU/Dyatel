@@ -37,6 +37,8 @@ var meCmd = &cobra.Command{
 				{"name", dash(me.Name)},
 				{"is_admin", fmt.Sprintf("%t", me.IsAdmin)},
 				{"auth", me.Auth},
+				{"scope", dash(me.Scope)},
+				{"host_id", dash(me.HostID)},
 			})
 			return nil
 		})
