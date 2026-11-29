@@ -1,8 +1,3 @@
-// Package tunnel runs a WireGuard/AmneziaWG tunnel entirely in user space:
-// the wireguard-go netstack device owns its TCP/IP stack in memory, so no
-// root, no /dev/net/tun, no wg-quick and no firewall changes are needed on
-// the client machine. Forwards are bridged from the tunnel address to
-// localhost services.
 package tunnel
 
 import (
@@ -21,6 +16,11 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/device"
 	"github.com/amnezia-vpn/amneziawg-go/tun/netstack"
 )
+
+// udpSessionIdle is how long an idle UDP flow keeps its local socket. UDP has
+// no close handshake, so sessions must expire or a chatty client leaks one
+// socket (and one goroutine) per source port until the daemon restarts.
+const udpSessionIdle = 60 * time.Second
 
 // Forward is one published port the proxer DNATs into this tunnel.
 type Forward struct {
@@ -74,8 +74,6 @@ func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, 
 		}
 		addrs = append(addrs, ip)
 	}
-	// :: and 127.0.0.1 are added by CreateNetTUN implicitly only for DNS; the
-	// gVisor stack needs the tunnel addresses to accept DNATed packets.
 	tdev, tnet, err := netstack.CreateNetTUN(addrs, nil, cfg.MTU)
 	if err != nil {
 		return nil, fmt.Errorf("netstack: %w", err)
@@ -151,7 +149,7 @@ func (r *Runner) target(f Forward) string {
 	return net.JoinHostPort(r.targetHost, strconv.Itoa(f.TargetPort))
 }
 
-// listeners opens one tunnel listener per configured address (v4 + v6): the
+// listenTCP opens one tunnel listener per configured address (v4 + v6): the
 // proxer DNATs both families into this tunnel, so both must answer.
 func (r *Runner) listenTCP(f Forward) (io.Closer, error) {
 	var (
@@ -161,7 +159,7 @@ func (r *Runner) listenTCP(f Forward) (io.Closer, error) {
 	for _, a := range r.addrs {
 		ln, err := r.net.ListenTCPAddrPort(netip.AddrPortFrom(a, uint16(f.TargetPort)))
 		if err != nil {
-			r.logf("listen %s/tcp on %s: %v", f.TargetPort, a, err)
+			r.logf("listen %d/tcp on %s: %v", f.TargetPort, a, err)
 			continue
 		}
 		lns = append(lns, ln)
@@ -189,6 +187,9 @@ func (r *Runner) listenTCP(f Forward) (io.Closer, error) {
 	}), nil
 }
 
+// pipe relays one accepted tunnel connection to a local service. Each
+// direction closes only its own write side: a client that half-closes after
+// sending the request must still receive the whole response.
 func (r *Runner) pipe(src net.Conn, target string) {
 	dst, err := net.DialTimeout("tcp", target, 5*time.Second)
 	if err != nil {
@@ -199,8 +200,21 @@ func (r *Runner) pipe(src net.Conn, target string) {
 	defer dst.Close()
 	defer src.Close()
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(dst, src); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(src, dst); done <- struct{}{} }()
+	go func() {
+		_, _ = io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(src, dst)
+		if cw, ok := src.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		done <- struct{}{}
+	}()
+	<-done
 	<-done
 }
 
@@ -209,15 +223,16 @@ func (r *Runner) listenUDP(f Forward) (io.Closer, error) {
 		pcs []*udpListener
 		wg  sync.WaitGroup
 	)
+	stop := make(chan struct{})
 	for _, a := range r.addrs {
 		pc, err := r.net.ListenUDPAddrPort(netip.AddrPortFrom(a, uint16(f.TargetPort)))
 		if err != nil {
-			r.logf("listen %s/udp on %s: %v", f.TargetPort, a, err)
+			r.logf("listen %d/udp on %s: %v", f.TargetPort, a, err)
 			continue
 		}
 		ul := &udpListener{pc: pc, sessions: map[string]*udpSession{}}
 		pcs = append(pcs, ul)
-		wg.Add(1)
+		wg.Add(2)
 		go func(ul *udpListener) {
 			defer wg.Done()
 			buf := make([]byte, 65535)
@@ -229,11 +244,16 @@ func (r *Runner) listenUDP(f Forward) (io.Closer, error) {
 				ul.forward(buf[:n], from, r.target(f), r.logf)
 			}
 		}(ul)
+		go func(ul *udpListener) {
+			defer wg.Done()
+			ul.reap(stop)
+		}(ul)
 	}
 	if len(pcs) == 0 {
 		return nil, errors.New("no tunnel address could listen")
 	}
 	return closerFunc(func() error {
+		close(stop)
 		for _, ul := range pcs {
 			_ = ul.pc.Close()
 			ul.closeSessions()
@@ -288,6 +308,27 @@ func (ul *udpListener) forward(payload []byte, from net.Addr, target string, log
 	}
 }
 
+// reap drops sessions that went quiet, releasing their sockets and readers.
+func (ul *udpListener) reap(stop <-chan struct{}) {
+	tick := time.NewTicker(udpSessionIdle / 4)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-tick.C:
+			ul.mu.Lock()
+			for k, s := range ul.sessions {
+				if now.Sub(s.lastUse) >= udpSessionIdle {
+					_ = s.conn.Close()
+					delete(ul.sessions, k)
+				}
+			}
+			ul.mu.Unlock()
+		}
+	}
+}
+
 func (ul *udpListener) closeSessions() {
 	ul.mu.Lock()
 	defer ul.mu.Unlock()
@@ -313,14 +354,6 @@ func (r *Runner) Close() error {
 
 // Endpoint reports the proxy address in use, for operator feedback.
 func (r *Runner) Endpoint() string { return r.cfg.Endpoint }
-
-// mustResolve turns host:port into a numeric UDP address; IpcSet rejects names.
-func mustResolve(hostPort string) string {
-	if a, err := net.ResolveUDPAddr("udp", hostPort); err == nil {
-		return a.String()
-	}
-	return hostPort
-}
 
 // DialTCP dials addr from inside the tunnel. The daemon never needs it — the
 // kernel routes DNATed packets — but a peer that has to pull traffic itself

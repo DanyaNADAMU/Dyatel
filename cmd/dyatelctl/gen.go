@@ -113,9 +113,12 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		}
 	}
 
+	// An explicit --endpoint wins over the public IPv4 the daemon renders:
+	// offline renders often target a lab address the env does not know.
 	endpoint, _ := f.GetString("endpoint")
-	if endpoint == "" {
-		endpoint = c.PublicEndpointHost
+	if endpoint != "" {
+		c.PublicEndpointHost = endpoint
+		c.PublicIPv4 = ""
 	}
 
 	// Berg tunnel IP: default first usable host of the net.
