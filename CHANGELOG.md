@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.0] - 2026-11-29
+
+### Added
+- **GitHub Releases with verifiable artifacts**: a `v*` tag now runs
+  `release.yml` — the shared `release-precheck` gate (strict SemVer,
+  `CHANGELOG` section, SSH tag signature, ancestry from `main`), the CI
+  invariants replayed, then a release carrying `dyatelctl` for Linux, macOS
+  and Windows (amd64 + arm64), `dyatel-core` for Linux, a reproducible panel
+  bundle, the source archive, `SHA256SUMS`, an OpenTimestamps proof and
+  Sigstore build provenance.
+- **`dyatelctl version`** (and `--version`, `--json`), **`dyatel-core
+  --version`** — the version is stamped into the binary at build time, so a
+  deployed artifact can be verified against its tag without a database.
+- **CI `cross-build` job**: the whole release matrix is compiled on every push
+  and pull request, because release tags are immutable and a platform that
+  only breaks on release day cannot be re-tagged.
+- **CodeQL SAST** (Go + TypeScript) and the weekly **protection audit**
+  through the shared `Danyanadamu/Workflows@v1` catalog, plus
+  `.github/protection-expected.json` describing the real branch/tag rules.
+
+### Changed
+- Installing the client no longer needs a Go toolchain: the docs point at the
+  published binaries, checksums and provenance.
+
 ## [v2.6.1] - 2026-11-29
 
 ### Fixed

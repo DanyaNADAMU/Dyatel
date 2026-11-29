@@ -1,0 +1,259 @@
+name: Release
+
+# Production pipeline for a NON-container repository: a signed semver tag is
+# the only trigger. The shared release-precheck gate proves the tag is strict
+# SemVer, documented in CHANGELOG.md, SSH-signed by .allowed_signers and
+# already merged into main; the verify jobs then replay the CI invariants so a
+# tag can never ship what a pull request would have rejected.
+#
+# There is deliberately no deploy job. dyatel-core and the panel reach the
+# servers through Ansible (Infra), which is the only party that can capture
+# the previous binary and roll back; CI's job is to make the bytes it hands
+# to operators verifiable: cross-platform binaries, a reproducible panel
+# bundle, a source archive, SHA256SUMS, an OpenTimestamps proof and Sigstore
+# provenance.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  precheck:
+    uses: Danyanadamu/Workflows/.github/workflows/release-precheck.yml@v1
+    with:
+      base_branch: main
+
+  gitleaks:
+    needs: precheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        env:
+          GITLEAKS_VERSION: '8.30.1'
+        run: |
+          set -euo pipefail
+          curl -sfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks git --redact .
+
+  go-test:
+    needs: precheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: dyatel
+          POSTGRES_PASSWORD: dyatel_test_password
+          POSTGRES_DB: dyatel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U dyatel -d dyatel_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (unit + Postgres integration)
+        env:
+          DYATEL_TEST_DSN: postgres://dyatel:dyatel_test_password@127.0.0.1:5432/dyatel_test?sslmode=disable
+        run: go test -race -p 1 -count=1 ./...
+
+  web-build:
+    needs: precheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and production build
+        run: npm run build
+
+  ansible-lint:
+    needs: precheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Ansible collections and ansible-lint
+        env:
+          ANSIBLE_COLLECTIONS_PATH: ${{ runner.temp }}/ansible-collections
+        run: |
+          set -euo pipefail
+          uv tool install --with ansible-core ansible-lint
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$ANSIBLE_COLLECTIONS_PATH"
+          ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"
+
+      - name: Run ansible-lint (production profile)
+        env:
+          ANSIBLE_COLLECTIONS_PATH: ${{ runner.temp }}/ansible-collections
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          ansible-lint ansible/playbooks/ ansible/roles/
+
+  release:
+    needs: [gitleaks, go-test, web-build, ansible-lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # contents: write publishes the release; id-token + attestations grant
+    # the Sigstore provenance signature. The rights live on the caller's own
+    # job: credentials never cross a `uses:` boundary.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build release artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-dist
+          # Static, reproducible binaries: -trimpath strips the build path and
+          # -buildvcs=false keeps two builds of one commit bit-identical.
+          LDFLAGS="-s -w -X main.version=${TAG}"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 \
+              go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+              -o "release-dist/dyatelctl-${TAG}-${target%/*}-${target#*/}" ./cmd/dyatelctl
+          done
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+            -o "release-dist/dyatelctl-${TAG}-windows-amd64.exe" ./cmd/dyatelctl
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="${arch}" CGO_ENABLED=0 \
+              go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
+              -o "release-dist/dyatel-core-${TAG}-linux-${arch}" ./cmd/dyatel-core
+          done
+
+          (cd web && npm ci && npm run build)
+          # Sorted entries, zeroed metadata and gzip -n make the bundle a
+          # function of the source only: the checksum is an attestation.
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C web/dist -cf - . | gzip -n -9 > "release-dist/dyatel-panel-${TAG}.tar.gz"
+
+          git archive --format=tar --prefix="Dyatel-${TAG}/" "$TAG" | gzip -n -9 \
+            > "release-dist/Dyatel-${TAG}.tar.gz"
+
+          # Checksums first, into a scratch file: the pipeline must never
+          # read the file it writes.
+          (cd release-dist && find . -maxdepth 1 -type f -printf '%f\n' | grep -vxE 'SHA256SUMS|SHA256SUMS\.ots' \
+            | LC_ALL=C sort | xargs sha256sum) > /tmp/dyatel-sha256sums
+          mv /tmp/dyatel-sha256sums release-dist/SHA256SUMS
+          ls -lh release-dist
+
+      - name: Sanity-check the shipped binaries
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          chmod +x release-dist/dyatelctl-* release-dist/dyatel-core-*
+          client="release-dist/dyatelctl-${TAG}-linux-amd64"
+          core="release-dist/dyatel-core-${TAG}-linux-amd64"
+          "./${client}" version
+          "./${client}" version --json
+          "./${core}" --version
+          "./${client}" version | grep -Fq "${TAG}"
+
+      - name: Anchor checksums with OpenTimestamps
+        run: |
+          set -euo pipefail
+          uv tool install opentimestamps-client
+          export PATH="$HOME/.local/bin:$PATH"
+          ots stamp release-dist/SHA256SUMS
+          ots info release-dist/SHA256SUMS.ots
+
+      - name: Sign release provenance (Sigstore, runner OIDC)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          # One attestation over every shipped artifact: the predicate lists
+          # each digest, so a swapped binary is caught per file.
+          subject-path: release-dist/*
+
+      - name: Publish GitHub Release with evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          awk -v tag="## [$TAG]" '
+            substr($0, 1, length(tag)) == tag { in_section = 1; next }
+            in_section && /^## \[/ { exit }
+            in_section { print }
+          ' CHANGELOG.md > release-notes.md
+          [ -s release-notes.md ] || { echo "::error::CHANGELOG section for $TAG is empty"; exit 1; }
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" release-dist/* --clobber
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file release-notes.md \
+              --verify-tag \
+              release-dist/*
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'

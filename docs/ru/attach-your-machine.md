@@ -25,6 +25,24 @@
 
 ---
 
+## 0. Установка `dyatelctl`
+
+Каждый релиз публикует готовые бинарники для Linux (amd64/arm64), macOS
+(amd64/arm64) и Windows (amd64) вместе с `SHA256SUMS`, пруфом
+OpenTimestamps и Sigstore-происхождением:
+
+```bash
+curl -fsSLo dyatelctl \
+  https://github.com/DanyaNADAMU/Dyatel/releases/latest/download/dyatelctl-v2.7.0-linux-amd64
+chmod +x dyatelctl && sudo install -m 0755 dyatelctl /usr/local/bin/
+dyatelctl version            # dyatelctl v2.7.0 (linux/amd64)
+dyatelctl --version
+```
+
+Перед запуском проверьте бинарник по `SHA256SUMS` из релиза (или
+`gh attestation verify dyatelctl --repo DanyaNADAMU/Dyatel`). На машине
+без root тот же бинарник работает прямо из `~/.local/bin`.
+
 ## 1. Клиент: публикация сервера за CGNAT
 
 ### 1.1 Сгенерируйте ключи локально (BYOK)
