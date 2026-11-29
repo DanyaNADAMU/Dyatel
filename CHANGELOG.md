@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.2] - 2026-11-29
+
+### Fixed
+- **A host could not exist without an invited consumer**: `POST /hosts`
+  demanded `consumer_id` and the database rejected `consumer_id = owner_id`,
+  so "I run a game server for myself" was impossible. Migration 0005 drops
+  `no_self_trust`, and `consumer_id = owner_id` now means *no invitation*.
+  The column stays `NOT NULL` (every join keeps working), `RoleOn` prefers
+  owner so a self-consumed host shows the management form, `HostsByUser`
+  lists it once, and `PATCH {"consumer_id": ""}` drops an invitation.
+
 ## [v2.7.1] - 2026-11-29
 
 ### Fixed

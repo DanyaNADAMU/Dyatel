@@ -57,6 +57,10 @@ func (i Identity) CanSeeHost(h store.Host) bool {
 	return h.OwnerID == i.User.ID || h.ConsumerID == i.User.ID
 }
 
+// RoleOn resolves the caller's relation to a host. Ownership wins: a host
+// whose owner is also its consumer (no invitation, migration 0005) must read
+// as "owner" to its owner, otherwise the panel would offer it the consumer
+// onboarding instead of the management form.
 func (i Identity) RoleOn(h store.Host) string {
 	switch {
 	case i.IsAdmin:

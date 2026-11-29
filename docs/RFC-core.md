@@ -125,7 +125,7 @@ sends it empty.
 | id | uuid pk | |
 | name | text not null unique | `[a-z0-9-]{2,32}`, used in DNS labels |
 | owner_id | uuid not null references users | who runs the **client** machine |
-| consumer_id | uuid not null references users, ≠ owner_id | the invited **consumer** peer |
+| consumer_id | uuid not null references users | the invited **consumer** peer; `consumer_id = owner_id` means **no invitation** (single-owner host, migration 0005) |
 | wg_public_key | text not null | client peer key — **supplied by the client (BYOK), never core-generated** |
 | wg_preshared_key | text not null | generated at insert (core; shared secret of the pair) |
 | gw_private_key | text not null | proxer-side keypair for this host, core-generated |
@@ -307,7 +307,12 @@ never needed for the happy path. Nobody else sees anything.
 - **consumer** — invitation only: the client names another Authentik
   user as consumer at host creation (or later via `PATCH`). The
   named user becomes consumer of *that host*, nothing more.
-  `owner_id <> consumer_id` is enforced.
+  Inviting nobody is legal: leaving `consumer_id` empty creates a
+  single-owner host where `consumer_id = owner_id` (migration 0005).
+  `PATCH {"consumer_id": ""}` drops an invitation the same way, and
+  `GET /config/consumer` answers `412` until a key is registered.
+  `RoleOn` resolves ownership first, so the owner of a self-consumed
+  host is never treated as its consumer.
 - **admin** — Authentik group or break-glass creds (§3.1).
 - A user can be client of their hosts and consumer of others' at
   the same time. Roles are per-host relations, not profile flags.
