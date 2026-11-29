@@ -58,6 +58,7 @@ type setupOptions struct {
 	verifyTimeout time.Duration
 	linger        bool
 	noService     bool
+	runtimeScoped bool
 }
 
 func runSetup(cmd *cobra.Command, _ []string) error {
@@ -221,7 +222,9 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 	fmt.Fprintln(out, "tunnel preflight…")
 	verifyTunnel(cmd.Context(), cfg, o, out)
 
-	if err := writeEnvFile(o.api, o.token); err != nil {
+	runtimeToken, scoped := resolveRuntimeToken(c, h.ID, h.Name, o.token, out)
+	o.runtimeScoped = scoped
+	if err := writeEnvFile(o.api, runtimeToken); err != nil {
 		return err
 	}
 
@@ -322,6 +325,41 @@ func verifyTunnel(ctx context.Context, cfg *tunnel.Config, o setupOptions, out i
 	fmt.Fprintln(out, "handshake ok")
 }
 
+// resolveRuntimeToken decides which credential the machine stores. The
+// bootstrap PAT may be a full account credential; the machine only ever needs
+// to read its own config, so it is exchanged for a host_read token bound to
+// this host. A token that is already scoped to this host (re-running setup)
+// is kept as-is, which keeps setup idempotent and avoids piling up runtime
+// tokens. Failures are non-fatal: a working bootstrap token beats a broken
+// install, and the note tells the operator what happened.
+func resolveRuntimeToken(c *client.Client, hostID, hostName, bootstrap string, out io.Writer) (string, bool) {
+	me, err := c.Me()
+	if err != nil {
+		fmt.Fprintf(out, "note: could not inspect the token scope (%v); keeping it as-is\n", err)
+		return bootstrap, false
+	}
+	if me.Scope == "host_read" && me.HostID == hostID {
+		return bootstrap, true
+	}
+	nt, err := c.CreateTokenWithScope(client.CreateTokenRequest{
+		Label:  "runtime-" + hostName,
+		Scope:  "host_read",
+		HostID: hostID,
+	})
+	if err != nil {
+		fmt.Fprintf(out, "note: could not mint a host-scoped runtime token (%v); keeping the bootstrap token\n", err)
+		return bootstrap, false
+	}
+	// Confirming the reply matters: an older daemon ignores the unknown
+	// scope/host_id fields and happily mints a full token, which would be a
+	// silent privilege escalation if it were stored as the "runtime" one.
+	if nt.Secret == "" || nt.Scope != "host_read" || nt.HostID != hostID {
+		fmt.Fprintln(out, "note: the server did not return a host-scoped runtime token; keeping the bootstrap token")
+		return bootstrap, false
+	}
+	return nt.Secret, true
+}
+
 func writeEnvFile(api, token string) error {
 	body := fmt.Sprintf("DYATEL_API=%s\nDYATEL_TOKEN=%s\n", api, token)
 	if err := writeFileAtomic(filepath.Join(configHome(), envFileName), []byte(body), 0o600); err != nil {
@@ -398,6 +436,10 @@ func printSetupSummary(out io.Writer, name, transport, endpoint string, forwards
 	} else {
 		fmt.Fprintf(out, "  service:    %s\n", unit)
 		fmt.Fprintf(out, "  logs:       journalctl --user -u %s -f\n", unit)
+	}
+	if o.runtimeScoped {
+		fmt.Fprintf(out, "  credentials: host_read token for %s in ~/.config/dyatel/env\n", name)
+		fmt.Fprintf(out, "               (the bootstrap PAT can be revoked in the panel now)\n")
 	}
 	if !o.noService {
 		printLingerHint(out, o.linger)

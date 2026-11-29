@@ -84,6 +84,9 @@ export interface StatusResponse {
 export interface Token {
   id: string;
   label: string;
+  /** full = account credential; host_read = read-only runtime token of one host. */
+  scope?: "full" | "host_read";
+  host_id?: string | null;
   created_at: string;
   last_used_at?: string | null;
   revoked_at?: string | null;

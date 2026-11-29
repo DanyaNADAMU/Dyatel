@@ -65,6 +65,13 @@ forwards, proves the tunnel handshake, and installs
 - No control plane at all: `--config <exported.conf>` and no token.
 - No service (just keys, cache and config): `--no-service`.
 
+`setup` exchanges the bootstrap PAT for a **host_read** token bound to the new
+host and stores only that in `~/.config/dyatel/env` (`0600`); the bootstrap
+token is never written to disk and can be revoked in the panel right after.
+The runtime token can read just that host's config and forwards — no
+mutations, no DNS, no other hosts — so a stolen laptop credential is not an
+account takeover. Re-running `setup` with the same scoped token reuses it.
+
 The unit runs `dyatelctl up <host>`, reads the token from
 `~/.config/dyatel/env` (`0600`) and keeps forwarding from the local cache
 when the control plane is unreachable. Logs: `journalctl --user -u
@@ -294,7 +301,8 @@ dyatelctl hosts list                          # my hosts (as client or consumer)
 dyatelctl hosts config <id> client            # client-side wg-quick config
 dyatelctl hosts config <id> consumer          # consumer-side wg-quick config
 dyatelctl hosts edit <id> --keepalive 15      # mutable knobs only
-dyatelctl tokens create --label laptop        # mint a PAT (shown once)
+dyatelctl tokens create --label laptop        # mint a full PAT (shown once)
+dyatelctl tokens create --label runtime --scope host_read --host my-mc  # read-only token for one host
 dyatelctl tokens list / rm <id>               # audit / revoke
 dyatelctl users list dima                     # invitation directory
 dyatelctl events --limit 20                   # audit trail

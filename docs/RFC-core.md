@@ -104,10 +104,21 @@ trust — they police it.
 | user_id | uuid not null references users | |
 | secret_hash | bytea not null unique | sha256(token) — 256-bit random secret, lookup must stay exact |
 | label | text not null | shown in CLI as `laptop`, `vps` |
+| scope | text not null default `full` | `full` or `host_read` (migration 0007) |
+| host_id | uuid null references hosts | set iff `scope = host_read`; `ON DELETE CASCADE` |
 | created_at / last_used_at / revoked_at | timestamptz | |
 
 Token format: `dyatel_<32 bytes base64url>`; only the hash is stored.
 CLI sends `Authorization: Bearer dyatel_…`.
+
+**Scopes.** `full` is the account credential: the panel, `dyatelctl` admin
+commands and ops use it. `host_read` is the runtime credential of one client
+machine (`~/.config/dyatel/env`): it may only `GET` its own host, that host's
+rendered config and its forwards, plus `/me` and the filtered host list. Any
+other method or path is `403`, even when the token's owner is an admin — scope
+belongs to the credential, not to the person. The pairing `full ⇒ host_id
+NULL`, `host_read ⇒ host_id NOT NULL` is a `CHECK`, so a malformed token
+cannot exist.
 
 **Trusted identity header** (`X-Dyatel-Sub`): an optional path for a
 fronting proxy that authenticates users itself (nginx `auth_request`,
@@ -325,10 +336,14 @@ work **without root** (a personal laptop often has no `sudo`):
 3. pull the rendered config and the forwards into the v2.8.0 cache;
 4. prove the tunnel handshakes (`Runner.WaitHandshake`; a warning instead of a
    failure, because the proxer may still be reconciling);
-5. write the credentials to `~/.config/dyatel/env` (`0600`) and install
-   `~/.config/systemd/user/dyatel-up@.service`, enabled and restarted with
-   `systemctl --user`. The unit runs `up <host>`, so it resolves the host from
-   the cache when the API is down.
+5. exchange the bootstrap PAT for a `host_read` token bound to this host
+   (§3.2) and write **only** that to `~/.config/dyatel/env` (`0600`); a token
+   already scoped to the same host is reused, so re-running `setup` is
+   idempotent. The bootstrap PAT is never persisted and may be revoked in the
+   panel afterwards;
+6. install `~/.config/systemd/user/dyatel-up@.service`, enabled and restarted
+   with `systemctl --user`. The unit runs `up <host>`, so it resolves the host
+   from the cache when the API is down.
 
 Autostart before login needs one `loginctl enable-linger`; `--linger` performs
 it via `sudo`, otherwise the command prints the hint and continues. Offline
@@ -445,13 +460,14 @@ AGENTS.md §10 whitelist. Auth via PAT bearer, OIDC bearer
 POST   /api/v1/users/me                # idempotent provision on first auth
 GET    /api/v1/users/me
 GET    /api/v1/users?q=                # directory search (invitations)
-POST   /api/v1/tokens                  # {label} -> full token shown ONCE
-GET    /api/v1/tokens                  # list (metadata only)
+POST   /api/v1/tokens                  # {label, scope?(full|host_read), host_id?} -> token shown ONCE
+GET    /api/v1/tokens                  # list (metadata only, incl. scope/host_id)
 DELETE /api/v1/tokens/{id}             # revoke (not rotate)
+GET    /api/v1/me                      # identity + scope + host_id of the credential
 
 GET    /api/v1/events?limit=           # own audit trail; admins see all
 
-GET    /api/v1/hosts                   # mine as client + mine as consumer
+GET    /api/v1/hosts                   # mine as client + mine as consumer; host_read sees only its bound host
 POST   /api/v1/hosts                   # {name, wg_public_key, consumer, transport (default amneziawg)}
 PATCH  /api/v1/hosts/{id}              # endpoint, keepalive, consumer
 DELETE /api/v1/hosts/{id}
@@ -470,6 +486,11 @@ DELETE /api/v1/forwards/{fid}/dns
 POST   /api/v1/reconcile                # SIGUSR1-equivalent: trigger loop NOW
 GET    /api/v1/status                   # drift report (last apply, diffs)
 ```
+
+`host_read` allowlist: `GET /me`, `GET /hosts`, `GET /hosts/{id}`,
+`GET /hosts/{id}/config/{client,consumer}`, `GET /hosts/{id}/forwards`, where
+`{id}` is the token's binding. Everything else (mutations, DNS, tokens, users,
+events, status, reconcile, other hosts) is `403`.
 
 DNS records (`/hosts/{id}/dns` and `/forwards/{fid}/dns`, `dns_records`,
 Cloudflare upsert/prune)

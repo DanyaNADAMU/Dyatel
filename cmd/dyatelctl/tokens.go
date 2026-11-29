@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"nadamu/dyatel/internal/client"
+
 	"github.com/spf13/cobra"
 )
 
@@ -26,20 +28,50 @@ var tokensCreateCmd = &cobra.Command{
 		if label == "" {
 			return fmt.Errorf("--label is required (e.g. laptop, vps, ci)")
 		}
+		scope, _ := cmd.Flags().GetString("scope")
+		if scope == "" {
+			scope = "full"
+		}
+		if scope != "full" && scope != "host_read" {
+			return fmt.Errorf("--scope must be full or host_read")
+		}
+		hostRef, _ := cmd.Flags().GetString("host")
+		req := client.CreateTokenRequest{Label: label, Scope: scope}
+		switch {
+		case scope == "full" && hostRef != "":
+			return fmt.Errorf("--host is only meaningful with --scope host_read")
+		case scope == "host_read" && hostRef == "":
+			return fmt.Errorf("--scope host_read requires --host (a host id or name)")
+		case scope == "host_read":
+			c, err := clientFrom(cmd)
+			if err != nil {
+				return err
+			}
+			hid, _, err := resolveHostRef(c, hostRef)
+			if err != nil {
+				return err
+			}
+			req.HostID = hid
+		}
 		c, err := clientFrom(cmd)
 		if err != nil {
 			return err
 		}
-		t, err := c.CreateToken(label)
+		t, err := c.CreateTokenWithScope(req)
 		if err != nil {
 			return err
 		}
 		return output(cmd, mustJSON(t), func(w io.Writer) error {
-			printKV(w, []kv{
+			rows := []kv{
 				{"id", t.ID},
 				{"label", t.Label},
-				{"token", t.Secret},
-			})
+				{"scope", t.Scope},
+			}
+			if t.HostID != "" {
+				rows = append(rows, kv{"host_id", t.HostID})
+			}
+			rows = append(rows, kv{"token", t.Secret})
+			printKV(w, rows)
 			_, err := fmt.Fprintln(w, "\nStore this token now: the daemon keeps only its hash.")
 			return err
 		})
@@ -65,11 +97,15 @@ var tokensListCmd = &cobra.Command{
 				if t.RevokedAt != "" {
 					state = "revoked"
 				}
+				scope := t.Scope
+				if scope == "" {
+					scope = "full"
+				}
 				rows = append(rows, []string{
-					t.ID, t.Label, state, dash(t.LastUsedAt), t.CreatedAt,
+					t.ID, t.Label, scope, dash(t.HostID), state, dash(t.LastUsedAt), t.CreatedAt,
 				})
 			}
-			printTable(w, []string{"ID", "LABEL", "STATE", "LAST_USED", "CREATED"}, rows)
+			printTable(w, []string{"ID", "LABEL", "SCOPE", "HOST", "STATE", "LAST_USED", "CREATED"}, rows)
 			return nil
 		})
 	},

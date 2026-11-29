@@ -39,6 +39,9 @@ func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.authMW)
+		// Scope guard sits directly after authentication: a host_read token
+		// must be rejected before any handler can act on a broader path.
+		r.Use(s.hostScopeMW)
 		r.Get("/me", s.me)
 		r.Get("/status", s.status)
 		r.Post("/reconcile", s.triggerReconcile)
@@ -98,8 +101,58 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"id": id.User.ID, "sub": id.User.AuthentikSub,
 		"name": id.User.DisplayName, "is_admin": id.IsAdmin,
-		"auth": id.AuthMethod,
+		"auth": id.AuthMethod, "scope": id.ScopeName(), "host_id": id.HostID,
 	})
+}
+
+// hostScopeMW is the read-only cage around a host_read token. The token exists
+// so a client machine can fetch its own config and forwards; anything else is
+// a privilege it must not have, and enumerating the allowed shapes here keeps
+// every handler free of scope checks.
+func (s *Server) hostScopeMW(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := auth.From(r.Context())
+		if !id.IsHostScoped() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "403: token scope (host_read) is read-only", http.StatusForbidden)
+			return
+		}
+		if !hostScopedPathAllowed(r.URL.Path, id.HostID.String()) {
+			http.Error(w, "403: token scope (host_read) is bound to one host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostScopedPathAllowed is the exact allowlist for a host_read credential.
+// Paths are matched after the /api/v1 mount; the host segment must equal the
+// token's binding, so a sibling host is indistinguishable from a missing one.
+func hostScopedPathAllowed(path, hostID string) bool {
+	path = strings.TrimSuffix(path, "/")
+	switch path {
+	case "/api/v1/me", "/api/v1/hosts":
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/hosts/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	if parts[0] != hostID {
+		return false
+	}
+	if len(parts) == 1 {
+		return true // GET /hosts/{id}
+	}
+	switch strings.Join(parts[1:], "/") {
+	case "config/client", "config/consumer", "forwards":
+		return true
+	}
+	return false
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
@@ -155,22 +208,63 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
 	var in struct {
-		Label string `json:"label"`
+		Label  string `json:"label"`
+		Scope  string `json:"scope"`
+		HostID string `json:"host_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Label) == "" {
 		http.Error(w, "label required", 400)
 		return
 	}
+	scope := strings.TrimSpace(in.Scope)
+	if scope == "" {
+		scope = store.TokenScopeFull
+	}
+	if scope != store.TokenScopeFull && scope != store.TokenScopeHostRead {
+		http.Error(w, "unknown scope (want full or host_read)", http.StatusBadRequest)
+		return
+	}
+	var hostID *uuid.UUID
+	switch scope {
+	case store.TokenScopeFull:
+		if in.HostID != "" {
+			http.Error(w, "scope full takes no host_id", http.StatusBadRequest)
+			return
+		}
+	case store.TokenScopeHostRead:
+		hid, err := uuid.Parse(in.HostID)
+		if err != nil {
+			http.Error(w, "scope host_read needs a valid host_id", http.StatusBadRequest)
+			return
+		}
+		// The binding must be a host the caller can already see: minting a
+		// scoped token is the act of narrowing, never of widening, so only
+		// the owner, the consumer or an admin may narrow to this host.
+		h, err := s.st.Host(r.Context(), hid)
+		if err != nil {
+			http.Error(w, "404: no such host", http.StatusNotFound)
+			return
+		}
+		if !id.CanSeeHost(*h) {
+			http.Error(w, "403: host not visible to this credential", http.StatusForbidden)
+			return
+		}
+		hostID = &hid
+	}
 	// The plaintext secret leaves the server exactly once, here. Only its
 	// digest is persisted, so a database dump cannot mint a working token.
 	secret := auth.NewToken()
-	t, err := s.st.CreateToken(r.Context(), id.User.ID, in.Label, auth.HashToken(secret))
+	t, err := s.st.CreateToken(r.Context(), id.User.ID, in.Label, scope, hostID, auth.HashToken(secret))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	detail := map[string]string{"label": in.Label, "scope": scope}
+	if hostID != nil {
+		detail["host_id"] = hostID.String()
+	}
 	_ = s.st.Event(r.Context(), id.User.ID, id.AuthMethod, "token.create", "token", t.ID.String(),
-		mustMarshal(map[string]string{"label": in.Label}))
+		mustMarshal(detail))
 	writeJSON(w, struct {
 		*store.Token
 		Secret string `json:"token"`
@@ -212,6 +306,23 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 	// (dyatelctl, panel) expect a list even when the caller owns nothing.
 	// pgx scans zero rows into a nil slice, so keep the empty default.
 	hosts := []store.Host{}
+	// A host_read token resolves its host by name through this endpoint even
+	// before a local cache exists, so it must see exactly its own row.
+	if id.IsHostScoped() {
+		h, err := s.st.Host(r.Context(), *id.HostID)
+		if err != nil {
+			writeJSON(w, hosts)
+			return
+		}
+		if !id.CanSeeHost(*h) {
+			writeJSON(w, hosts)
+			return
+		}
+		h.GWPrivateKey = ""
+		h.WGPreSharedKey = ""
+		writeJSON(w, []store.Host{*h})
+		return
+	}
 	var err error
 	if id.IsAdmin {
 		hosts, err = s.st.Hosts(r.Context())

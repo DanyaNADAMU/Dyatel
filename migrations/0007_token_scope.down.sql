@@ -1,0 +1,5 @@
+DROP INDEX IF EXISTS tokens_host_idx;
+ALTER TABLE tokens DROP CONSTRAINT IF EXISTS tokens_scope_host_chk;
+ALTER TABLE tokens DROP CONSTRAINT IF EXISTS tokens_scope_chk;
+ALTER TABLE tokens DROP COLUMN IF EXISTS host_id;
+ALTER TABLE tokens DROP COLUMN IF EXISTS scope;

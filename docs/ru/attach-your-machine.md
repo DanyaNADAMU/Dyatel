@@ -68,6 +68,13 @@ BYOK-ключ в `~/.config/dyatel/keys/<host>.key` (`0600`), создаёт х�
 - Совсем без control plane: `--config <экспортированный.conf>` и без токена.
 - Без сервиса (только ключи, кэш и конфиг): `--no-service`.
 
+`setup` обменивает bootstrap-PAT на **host_read**-токен, привязанный к
+новому хосту, и кладёт в `~/.config/dyatel/env` (`0600`) только его;
+bootstrap-токен на диск не попадает и его можно сразу отозвать в панели.
+Runtime-токен читает только конфиг и форварды своего хоста — без мутаций,
+DNS и чужих хостов, поэтому украденная учётка ноутбука не равна захвату
+аккаунта. Повторный `setup` с тем же scoped-токеном переиспользует его.
+
 Юнит запускает `dyatelctl up <host>`, читает токен из
 `~/.config/dyatel/env` (`0600`) и продолжает проброс из локального кэша,
 когда control plane недоступен. Логи: `journalctl --user -u
@@ -300,7 +307,8 @@ dyatelctl hosts list                          # мои хосты (как кли
 dyatelctl hosts config <id> client            # конфиг стороны клиента
 dyatelctl hosts config <id> consumer          # конфиг стороны потребителя
 dyatelctl hosts edit <id> --keepalive 15      # только изменяемые параметры
-dyatelctl tokens create --label laptop        # выпустить PAT (показывается один раз)
+dyatelctl tokens create --label laptop        # выпустить full-PAT (показывается один раз)
+dyatelctl tokens create --label runtime --scope host_read --host my-mc  # read-only токен одного хоста
 dyatelctl tokens list / rm <id>               # аудит / отзыв
 dyatelctl users list dima                     # каталог для приглашений
 dyatelctl events --limit 20                   # журнал действий
