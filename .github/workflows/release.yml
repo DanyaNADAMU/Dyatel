@@ -16,6 +16,10 @@ on:
   push:
     tags:
       - 'v*'
+  # Re-running a tag is the documented repair path: release tags are
+  # immutable, so a transient runner failure is fixed by re-running the run
+  # against the same tag, never by moving the tag.
+  workflow_dispatch:
 
 permissions:
   contents: read
