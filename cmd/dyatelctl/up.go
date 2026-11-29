@@ -147,8 +147,8 @@ func runUp(cmd *cobra.Command, args []string) error {
 			}
 			raw = cachedRaw
 			degraded = true
-			logf("degraded: control plane unreachable (%v); starting from cache last synced %s",
-				err, cached.LastSyncAt.Format(time.RFC3339))
+			logf("degraded: control plane unreachable (%s); starting from cache last synced %s",
+				compactErr(err), cached.LastSyncAt.Format(time.RFC3339))
 		}
 
 		cfg, _, err = tunnel.ParseWGQuickWithForwards(raw, priv)
@@ -236,20 +236,20 @@ func runUp(cmd *cobra.Command, args []string) error {
 		// tunnel without a service restart.
 		raw, err := api.Config(hostID, side)
 		if err != nil {
-			logf("config sync failed (keeping current tunnel): %v", err)
+			logf("config sync failed (keeping current tunnel): %s", compactErr(err))
 		} else if h := configSHA(raw); h != cachedHash {
 			next, _, perr := tunnel.ParseWGQuickWithForwards(raw, priv)
 			if perr != nil {
-				logf("refusing rendered config: %v", perr)
+				logf("refusing rendered config: %s", compactErr(perr))
 			} else if perr := next.OverrideEndpoint(endpoint); perr != nil {
-				logf("refusing rendered config: %v", perr)
+				logf("refusing rendered config: %s", compactErr(perr))
 			} else {
 				nextBridge := bridgeTo
 				if side == sideConsumer {
 					nextBridge, perr = consumerPeer(next)
 				}
 				if perr != nil {
-					logf("refusing rendered config: %v", perr)
+					logf("refusing rendered config: %s", compactErr(perr))
 				} else {
 					switch aerr := runner.ApplyConfig(next); {
 					case aerr == nil:
@@ -263,7 +263,7 @@ func runUp(cmd *cobra.Command, args []string) error {
 					case errors.Is(aerr, tunnel.ErrNeedsRestart):
 						nr, serr := tunnel.Start(next, targetHost, logf)
 						if serr != nil {
-							logf("address change failed, keeping current tunnel: %v", serr)
+							logf("address change failed, keeping current tunnel: %s", compactErr(serr))
 							break
 						}
 						old := runner
@@ -277,7 +277,7 @@ func runUp(cmd *cobra.Command, args []string) error {
 						}
 						logf("tunnel restarted for address %s", strings.Join(next.Addresses, ", "))
 					default:
-						logf("config apply failed (keeping current tunnel): %v", aerr)
+						logf("config apply failed (keeping current tunnel): %s", compactErr(aerr))
 					}
 				}
 			}
@@ -285,7 +285,7 @@ func runUp(cmd *cobra.Command, args []string) error {
 
 		fs, err := api.ListForwards(hostID)
 		if err != nil {
-			logf("forward sync failed (keeping current set): %v", err)
+			logf("forward sync failed (keeping current set): %s", compactErr(err))
 			return
 		}
 		nextWant := make([]tunnel.Forward, 0, len(fs))
@@ -323,6 +323,21 @@ func runUp(cmd *cobra.Command, args []string) error {
 			applyForwards(want)
 		}
 	}
+}
+
+// compactErr keeps one journal line readable when the daemon answers with an
+// HTML error page (nginx 502, for example): whitespace collapses and the
+// message truncates. The full body still reaches direct CLI errors.
+func compactErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	const limit = 160
+	if len(s) > limit {
+		s = s[:limit-3] + "..."
+	}
+	return s
 }
 
 // mergeForwards combines the config's embedded directives with explicit

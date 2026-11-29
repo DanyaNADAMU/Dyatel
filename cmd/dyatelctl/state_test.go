@@ -220,3 +220,22 @@ func TestUpWithoutCacheFailsClearly(t *testing.T) {
 		t.Fatalf("no-cache error = %v", err)
 	}
 }
+
+func TestCompactErrCollapsesHTMLErrorPage(t *testing.T) {
+	err := &testError{"502: <html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center><h1>502 Bad Gateway</h1></center>\n</body>\n</html>"}
+	got := compactErr(err)
+	if strings.ContainsAny(got, "\n\r\t") || !strings.Contains(got, "502 Bad Gateway") {
+		t.Fatalf("compactErr = %q", got)
+	}
+	long := compactErr(&testError{strings.Repeat("x", 400)})
+	if len(long) > 160 || !strings.HasSuffix(long, "...") {
+		t.Fatalf("compactErr did not truncate: len=%d", len(long))
+	}
+	if compactErr(nil) != "" {
+		t.Fatal("compactErr(nil) is not empty")
+	}
+}
+
+type testError struct{ s string }
+
+func (e *testError) Error() string { return e.s }
