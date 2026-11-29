@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.8.0] - 2026-11-29
+
 ### Added
 - **`dyatelctl hosts export`**: one self-contained file (rendered config +
   `# dyatel-forward:` comments) that `up --config` consumes with no flags,
@@ -27,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes are applied to the live device with `IpcSet` (`Runner.ApplyConfig`).
   Only an address/MTU change restarts the in-process device, and then it
   re-opens the listeners without leaving the process.
+
+### Fixed
+- Control-plane failures during the poll no longer dump a multi-line nginx
+  HTML page into the journal on every tick: error lines collapse to one
+  readable, truncated line. Direct CLI errors keep the body verbatim.
 
 ## [v2.7.8] - 2026-11-29
 
