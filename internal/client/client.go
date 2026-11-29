@@ -353,6 +353,20 @@ func (c *Client) ConsumerConfig(id string) ([]byte, error) {
 	return c.Do(http.MethodGet, "/hosts/"+id+"/config/consumer", nil)
 }
 
+// Config returns the rendered config for one side of a host, so callers
+// that already know the side do not repeat the switch. An empty side is
+// rejected rather than silently defaulting: fetching the wrong side is a
+// a confusing 403 far away from the call site.
+func (c *Client) Config(id, side string) ([]byte, error) {
+	switch side {
+	case "client":
+		return c.ClientConfig(id)
+	case "consumer":
+		return c.ConsumerConfig(id)
+	}
+	return nil, fmt.Errorf("unknown config side %q (want client or consumer)", side)
+}
+
 // Forward mirrors the daemon wire format (same untagged-store serialization
 // as Host).
 type Forward struct {

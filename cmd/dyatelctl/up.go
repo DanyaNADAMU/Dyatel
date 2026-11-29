@@ -24,6 +24,10 @@ var upCmd = &cobra.Command{
 		"an embedded userspace device owns its own TCP/IP stack, so the host needs\n" +
 		"no root, no TUN device and no firewall changes. Forwards published on the\n" +
 		"host are bridged from the tunnel address to a local service.\n\n" +
+		"--side says which end of the host you are. A client (the default) serves\n" +
+		"the forwarded ports from 127.0.0.1 (--target-host); a consumer publishes\n" +
+		"the same ports on its own machine and dials them across the tunnel to\n" +
+		"the client, which is the only address its config routes.\n\n" +
 		"Managed mode pulls the rendered config, the forwards and re-syncs them on\n" +
 		"a timer. Offline mode (--config) consumes a wg-quick file plus --forward\n" +
 		"specs, which keeps the Tier-0 path usable without any daemon.",
@@ -55,9 +59,10 @@ func runUp(cmd *cobra.Command, args []string) error {
 	}
 
 	var (
-		cfg    *tunnel.Config
-		runner *tunnel.Runner
-		pull   func(context.Context) ([]tunnel.Forward, error)
+		cfg      *tunnel.Config
+		runner   *tunnel.Runner
+		pull     func(context.Context) ([]tunnel.Forward, error)
+		bridgeTo string // consumer mode: dial this tunnel address, not localhost
 	)
 
 	if cfgFile != "" {
@@ -88,13 +93,25 @@ func runUp(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		hostID := args[0]
-		raw, err := c.ClientConfig(hostID)
+		// The same daemon serves two sides of one host. Ask for the config we
+		// actually are: a consumer's peer is the client, and its forward
+		// topology is the mirror image (see tunnel.BridgeLocal).
+		side, err := resolveSide(cmd)
+		if err != nil {
+			return err
+		}
+		raw, err := c.Config(hostID, side)
 		if err != nil {
 			return err
 		}
 		cfg, err = tunnel.ParseWGQuick(raw, priv)
 		if err != nil {
 			return err
+		}
+		if side == sideConsumer {
+			if bridgeTo, err = consumerPeer(cfg); err != nil {
+				return err
+			}
 		}
 		pull = func(ctx context.Context) ([]tunnel.Forward, error) {
 			fs, err := c.ListForwards(hostID)
@@ -134,6 +151,21 @@ func runUp(cmd *cobra.Command, args []string) error {
 			logf("forward sync failed (keeping current set): %v", err)
 			return
 		}
+		if bridgeTo != "" {
+			// Consumer: publish the forwarded ports locally and dial them
+			// across the tunnel instead of serving them from this machine.
+			for _, f := range want {
+				if f.Proto != "tcp" {
+					logf("skipping %s: consumer bridge is TCP only", f)
+					continue
+				}
+				if err := runner.BridgeLocal(ctx, f.TargetPort, bridgeTo); err != nil {
+					logf("bridge %s: %v", f, err)
+				}
+			}
+			logf("bridged %v -> %s", runner.Bridges(), bridgeTo)
+			return
+		}
 		if err := runner.SyncForwards(ctx, want); err != nil {
 			logf("forward error: %v", err)
 		}
@@ -160,5 +192,49 @@ func init() {
 	upCmd.Flags().String("target-host", "127.0.0.1", "local host the tunnel traffic is delivered to")
 	upCmd.Flags().Duration("poll", 15*time.Second, "how often forwards are re-synced from the daemon")
 	upCmd.Flags().String("endpoint", "", "override the proxer address rendered in the config (host:port)")
+	upCmd.Flags().String("side", "client", "which side of the host this machine is: client (serve the forwarded ports) or consumer (dial them)")
 	rootCmd.AddCommand(upCmd)
+}
+
+// The two sides of a host are both served by `dyatelctl up`, but they are
+// mirror images: a client receives DNATed traffic on its tunnel address, a
+// consumer has to dial the client's address. Guessing wrong serves nothing, so
+// the side is explicit.
+const (
+	sideClient   = "client"
+	sideConsumer = "consumer"
+)
+
+func resolveSide(cmd *cobra.Command) (string, error) {
+	side, _ := cmd.Flags().GetString("side")
+	switch side {
+	case sideClient, sideConsumer:
+		return side, nil
+	}
+	return "", fmt.Errorf("--side must be client or consumer")
+}
+
+// consumerPeer is the address a consumer dials: its peer block routes exactly
+// this one address into the tunnel, and it is the client the consumer visits.
+func consumerPeer(cfg *tunnel.Config) (string, error) {
+	var v4, v6 string
+	for _, a := range cfg.AllowedIPs {
+		if strings.Contains(a, ":") {
+			v6 = a
+		} else {
+			v4 = a
+		}
+	}
+	pick := v4
+	if pick == "" {
+		pick = v6
+	}
+	if pick == "" {
+		return "", fmt.Errorf("consumer config has no AllowedIPs: refusing to guess what to dial")
+	}
+	// Strip the prefix length whatever it is: /128 is just as common as /32
+	// here, and net.JoinHostPort must not receive a CIDR.
+	host, _, _ := strings.Cut(pick, "/")
+	pick = host
+	return pick, nil
 }
