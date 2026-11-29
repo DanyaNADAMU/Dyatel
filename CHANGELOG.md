@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.4] - 2026-11-29
+
+### Fixed
+- **Two long host names could share one interface**: the interface name is the
+  host name next to a `wgd-`/`awd-` prefix inside the kernel's 15-character
+  namespace, so `moscow-game-1` and `moscow-game-2` both became
+  `awd-moscow-game`. `POST /hosts` now refuses the collision with `409` before
+  allocating a port or an address, instead of creating a host that comes up
+  dead with only a reconcile error to explain it.
+- **A duplicate host name returned `500` with raw SQL**: `hosts.name` is
+  unique, and the violation surfaced as a server error. It is a `409` now, like
+  every other conflict.
+
+### Added
+- `RFC §3.3a` documents the four naming spaces (host, interface, config file,
+  firewall/DNS tag) and the historical `awg-mc` / `wg-dyatel` prefixes the core
+  deliberately does not manage.
+
 ## [v2.7.3] - 2026-11-29
 
 ### Added

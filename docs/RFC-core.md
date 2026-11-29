@@ -144,8 +144,47 @@ Tunnel IPs are allocated from a free list inside the transport's network pair
 (v2.3+: `10.66.66.0/24` + `fd66:66::/64` for WireGuard, `10.77.77.0/24` +
 `fd77:77::/64` for AmneziaWG; staging uses its own disjoint pairs). `.1` is the
 gateway on the proxer; other addresses are first-fit from `host_ip_min` upward
-so memorable pins stay possible. Constraint `owner_id <> consumer_id`
-enforces the trust pair.
+so memorable pins stay possible.
+
+### 3.3a naming: host, interface, machine
+
+Four different names describe one deployment, and they are not
+interchangeable.
+
+| space | example | set by | rules |
+|---|---|---|---|
+| **host name** | `gsix` | the user, at creation | `[a-z0-9-]{2,32}`, globally unique (`hosts.name`) |
+| **interface name** | `awd-gsix` | `wireguard.InterfaceName` | `wgd-`/`awd-` + the host name, capped at **15** (the kernel's `IFNAMSIZ-1`); the name is cut, not hashed |
+| **config file** | `/etc/wireguard/awd-gsix.conf` | derived from the interface | — |
+| **firewall/DNS tag** | `Dyatel host=gsix`, `dyatel node=<n> host=<id>` | derived | comment-based ownership |
+| **machine name** | `tiny`, `glacier`, `berg` | `Infra` inventory | outside the model entirely |
+
+The prefix encodes the **transport**, not the role: `wgd-` is plain WireGuard
+(kernel module), `awd-` is AmneziaWG (userspace `amneziawg-go` on a tun
+device). `pruneOrphans` uses the prefix as its ownership marker, so the format
+is a contract.
+
+Because a 32-character host name is cut to 11 next to a 4-character prefix, two
+long names can map to one interface (`moscow-game-1` and `moscow-game-2` both
+become `awd-moscow-game`). `POST /hosts` refuses that with `409` before
+allocating a port or an address: a silently truncated name would create a host
+that comes up dead with only a reconcile error to explain it.
+
+**Historical prefixes** (not managed by the core):
+
+| generation | names | owner |
+|---|---|---|
+| v1 Ansible `mc_gateway` | `awg-mc`, `wg-mc` | `Infra/roles/mc_gateway` |
+| v1 Dyatel `dyatel_gateway` | `awg-dyatel`, `wg-dyatel` | frozen role |
+| v2 core | `awd-<host>`, `wgd-<host>` | `reconcile` |
+
+An interface from an older generation is left untouched by `pruneOrphans`
+(it only owns `wgd-*`/`awd-*`) and is removed by the Ansible role that created
+it. A host whose name still carries the old transport suffix (`tiny-awg`) is
+only a name: the transport it uses is `hosts.transport`, never the string.
+
+Constraint `owner_id = consumer_id` marks a single-owner host (migration
+0005); any other pair is a real invitation.
 
 ### 3.4 forwards
 

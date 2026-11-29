@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -332,6 +333,20 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		}
 		targetNode = in.Node
 	}
+	// The interface name is the host name next to a transport prefix inside the
+	// kernel's 15-character namespace, so two long names can collapse onto one
+	// interface. Refuse that here: the allocation below would otherwise succeed
+	// and the second host would come up dead with only a reconcile error.
+	existing, err := s.st.HostsByNode(r.Context(), s.cfg.Node)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if clash := interfaceClash(existing, in.Name, in.Transport); clash != "" {
+		http.Error(w, clash, http.StatusConflict)
+		return
+	}
+
 	// transport port + tunnel IPs (per node, per transport)
 	port, err := s.al.HostPort(r.Context(), targetNode, in.Transport, in.PreferredPort)
 	if err != nil {
@@ -352,6 +367,10 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		Params:    params,
 	}
 	if err := s.rc.PrepareHost(r.Context(), h); err != nil { // PSK + gw keypair + persist
+		if errors.Is(err, store.ErrConflict) {
+			http.Error(w, "a host with this name already exists", http.StatusConflict)
+			return
+		}
 		http.Error(w, err.Error(), 500)
 		return
 	}
@@ -885,6 +904,30 @@ func (s *Server) hostFromURL(w http.ResponseWriter, r *http.Request) (*store.Hos
 		return nil, false
 	}
 	return h, true
+}
+
+// interfaceClash reports a human-readable reason when a new host would share
+// its interface name with one that already exists on the same node. It returns
+// an empty string when the name is free.
+func interfaceClash(existing []store.Host, name, transport string) string {
+	want := wireguard.InterfaceNameFor(name, transport)
+	max := wireguard.MaxNameFor(prefixFor(transport))
+	for _, h := range existing {
+		if wireguard.InterfaceName(h) != want || h.Transport != transport {
+			continue
+		}
+		return fmt.Sprintf("name %q collides with host %q: both map to interface %q. "+
+			"Names longer than %d characters are cut for the interface, so shorten this one",
+			name, h.Name, want, max)
+	}
+	return ""
+}
+
+func prefixFor(transport string) string {
+	if transport == "amneziawg" {
+		return "awd-"
+	}
+	return "wgd-"
 }
 
 func validName(s string) bool {
