@@ -60,6 +60,8 @@ func (s *Server) Router() http.Handler {
 				r.Get("/config/client", s.clientConfig)
 				r.Get("/config/consumer", s.consumerConfig)
 				r.Get("/dns", s.listHostDNS)
+				r.Post("/dns", s.upsertHostDNS)
+				r.Delete("/dns", s.deleteHostDNS)
 				r.Route("/forwards", func(r chi.Router) {
 					r.Post("/", s.createForward)
 					r.Get("/", s.listForwards)
@@ -675,6 +677,68 @@ func (s *Server) listHostDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, recs)
+}
+
+// upsertHostDNS binds a name to the host itself: the name resolves to the
+// proxer and the port picks the service, so one record serves every forward.
+func (s *Server) upsertHostDNS(w http.ResponseWriter, r *http.Request) {
+	id := auth.From(r.Context())
+	h, ok := s.hostFromURL(w, r)
+	if !ok {
+		return
+	}
+	if id.RoleOn(*h) != "owner" && !id.IsAdmin {
+		http.Error(w, "403", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "bad json", 400)
+		return
+	}
+	fqdn, err := normalizeDNSName(in.Name, s.cfg.DNSZone)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	rec, err := s.st.UpsertHostDNSRecord(r.Context(), h.ID, fqdn)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			http.Error(w, "dns name already bound to another host or forward", http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	s.rc.Trigger()
+	_ = s.st.Event(r.Context(), id.User.ID, id.AuthMethod, "dns.upsert", "host", h.ID.String(),
+		mustMarshal(map[string]string{"name": rec.Name}))
+	writeJSON(w, rec)
+}
+
+func (s *Server) deleteHostDNS(w http.ResponseWriter, r *http.Request) {
+	id := auth.From(r.Context())
+	h, ok := s.hostFromURL(w, r)
+	if !ok {
+		return
+	}
+	if id.RoleOn(*h) != "owner" && !id.IsAdmin {
+		http.Error(w, "403", http.StatusForbidden)
+		return
+	}
+	if err := s.st.DeleteHostDNSRecord(r.Context(), h.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "404", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	s.rc.Trigger()
+	_ = s.st.Event(r.Context(), id.User.ID, id.AuthMethod, "dns.delete", "host", h.ID.String(), []byte(`{}`))
+	w.WriteHeader(204)
 }
 
 func (s *Server) upsertForwardDNS(w http.ResponseWriter, r *http.Request) {

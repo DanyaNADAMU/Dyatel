@@ -170,9 +170,15 @@ var forwardsDNSListCmd = &cobra.Command{
 			}
 			rows := make([][]string, 0, len(ds))
 			for _, d := range ds {
-				rows = append(rows, []string{d.ForwardID, d.Name, dash(d.CloudflareID), d.CreatedAt})
+				// A record is owned by the host (all its ports) or by one
+				// forward; the scope column says which without a second table.
+				scope, owner := "forward", d.ForwardID
+				if d.HostID != "" && d.ForwardID == "" {
+					scope, owner = "host", d.HostID
+				}
+				rows = append(rows, []string{scope, owner, d.Name, dash(d.CloudflareID), d.CreatedAt})
 			}
-			printTable(w, []string{"FORWARD_ID", "NAME", "CF_ID", "CREATED_AT"}, rows)
+			printTable(w, []string{"SCOPE", "OWNER_ID", "NAME", "CF_ID", "CREATED_AT"}, rows)
 			return nil
 		})
 	},

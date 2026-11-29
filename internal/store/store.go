@@ -497,13 +497,16 @@ func (s *Store) UsedPorts(ctx context.Context, node string) (map[int]bool, error
 	return m, rows.Err()
 }
 
-// DNSRecord is an optional hostname bound to one forward (RFC §3.5).
+// DNSRecord is an optional hostname bound either to one forward (that port
+// only) or to a whole host (every port, since the name resolves to the proxer
+// and the port selects the service). Exactly one of the two IDs is set.
 type DNSRecord struct {
-	ID           uuid.UUID `json:"id"`
-	ForwardID    uuid.UUID `json:"forward_id"`
-	Name         string    `json:"name"`
-	CloudflareID *string   `json:"cloudflare_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           uuid.UUID  `json:"id"`
+	ForwardID    *uuid.UUID `json:"forward_id,omitempty"`
+	HostID       *uuid.UUID `json:"host_id,omitempty"`
+	Name         string     `json:"name"`
+	CloudflareID *string    `json:"cloudflare_id,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
 }
 
 func (s *Store) ForwardByID(ctx context.Context, id uuid.UUID) (*Forward, error) {
@@ -519,11 +522,12 @@ func (s *Store) ForwardByID(ctx context.Context, id uuid.UUID) (*Forward, error)
 }
 
 func (s *Store) DNSRecordsByHost(ctx context.Context, hostID uuid.UUID) ([]DNSRecord, error) {
+	// Both shapes belong to the host: its own name and the per-forward ones.
 	rows, err := s.Pool.Query(ctx,
-		`SELECT d.id, d.forward_id, d.name, d.cloudflare_id, d.created_at
+		`SELECT d.id, d.forward_id, d.host_id, d.name, d.cloudflare_id, d.created_at
 		 FROM dns_records d
-		 JOIN forwards f ON f.id = d.forward_id
-		 WHERE f.host_id=$1
+		 LEFT JOIN forwards f ON f.id = d.forward_id
+		 WHERE d.host_id=$1 OR f.host_id=$1
 		 ORDER BY d.created_at`, hostID)
 	if err != nil {
 		return nil, err
@@ -532,7 +536,7 @@ func (s *Store) DNSRecordsByHost(ctx context.Context, hostID uuid.UUID) ([]DNSRe
 	out := []DNSRecord{}
 	for rows.Next() {
 		var d DNSRecord
-		if err := rows.Scan(&d.ID, &d.ForwardID, &d.Name, &d.CloudflareID, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.ForwardID, &d.HostID, &d.Name, &d.CloudflareID, &d.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -542,14 +546,16 @@ func (s *Store) DNSRecordsByHost(ctx context.Context, hostID uuid.UUID) ([]DNSRe
 
 func (s *Store) UpsertDNSRecord(ctx context.Context, forwardID uuid.UUID, name string) (*DNSRecord, error) {
 	var d DNSRecord
+	// A partial unique index cannot back a bare column inference, so the
+	// conflict target names the index predicate explicitly.
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO dns_records (forward_id, name)
-		 VALUES ($1, $2)
-		 ON CONFLICT (forward_id) DO UPDATE SET
+		`INSERT INTO dns_records (forward_id, host_id, name)
+		 VALUES ($1, NULL, $2)
+		 ON CONFLICT (forward_id) WHERE forward_id IS NOT NULL DO UPDATE SET
 		   name = EXCLUDED.name,
 		   cloudflare_id = CASE WHEN dns_records.name = EXCLUDED.name THEN dns_records.cloudflare_id ELSE NULL END
-		 RETURNING id, forward_id, name, cloudflare_id, created_at`, forwardID, name).
-		Scan(&d.ID, &d.ForwardID, &d.Name, &d.CloudflareID, &d.CreatedAt)
+		 RETURNING id, forward_id, host_id, name, cloudflare_id, created_at`, forwardID, name).
+		Scan(&d.ID, &d.ForwardID, &d.HostID, &d.Name, &d.CloudflareID, &d.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -571,12 +577,45 @@ func (s *Store) DeleteDNSRecordByForward(ctx context.Context, forwardID uuid.UUI
 	return nil
 }
 
+// UpsertHostDNSRecord binds a name to the whole host: the host's own record,
+// distinct from any per-forward one, so a tunnel is reachable at one name for
+// every port it publishes.
+func (s *Store) UpsertHostDNSRecord(ctx context.Context, hostID uuid.UUID, name string) (*DNSRecord, error) {
+	var d DNSRecord
+	err := s.Pool.QueryRow(ctx,
+		`INSERT INTO dns_records (host_id, forward_id, name)
+		 VALUES ($1, NULL, $2)
+		 ON CONFLICT (host_id) WHERE host_id IS NOT NULL DO UPDATE SET
+		   name = EXCLUDED.name,
+		   cloudflare_id = CASE WHEN dns_records.name = EXCLUDED.name THEN dns_records.cloudflare_id ELSE NULL END
+		 RETURNING id, forward_id, host_id, name, cloudflare_id, created_at`, hostID, name).
+		Scan(&d.ID, &d.ForwardID, &d.HostID, &d.Name, &d.CloudflareID, &d.CreatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return nil, ErrConflict
+		}
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (s *Store) DeleteHostDNSRecord(ctx context.Context, hostID uuid.UUID) error {
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM dns_records WHERE host_id=$1`, hostID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) ActiveDNSRecordsByNode(ctx context.Context, node string) ([]DNSRecord, error) {
 	rows, err := s.Pool.Query(ctx,
-		`SELECT d.id, d.forward_id, d.name, d.cloudflare_id, d.created_at
+		`SELECT d.id, d.forward_id, d.host_id, d.name, d.cloudflare_id, d.created_at
 		 FROM dns_records d
-		 JOIN forwards f ON f.id = d.forward_id
-		 JOIN hosts h ON h.id = f.host_id
+		 JOIN hosts h ON h.id = COALESCE(d.host_id, (SELECT f.host_id FROM forwards f WHERE f.id = d.forward_id))
 		 WHERE h.node = $1 AND h.state = 'active'
 		 ORDER BY d.created_at`, node)
 	if err != nil {
@@ -586,7 +625,7 @@ func (s *Store) ActiveDNSRecordsByNode(ctx context.Context, node string) ([]DNSR
 	out := []DNSRecord{}
 	for rows.Next() {
 		var d DNSRecord
-		if err := rows.Scan(&d.ID, &d.ForwardID, &d.Name, &d.CloudflareID, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.ForwardID, &d.HostID, &d.Name, &d.CloudflareID, &d.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

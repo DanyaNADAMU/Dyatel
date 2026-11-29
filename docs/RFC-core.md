@@ -263,13 +263,19 @@ all three transports and both sides.
 | column | type | notes |
 |---|---|---|
 | id | uuid pk | |
-| forward_id | uuid not null references forwards | one per forward |
-| name | text not null unique | `mc1.dyatel.example` (zone fixed in config) |
+| forward_id | uuid null references forwards | one per **forward**: that port only (migration 0006 made it nullable) |
+| host_id | uuid null references hosts | one per **host**: the name covers every port it publishes |
+| name | text not null unique (lower) | `mc1.dyatel.example` (zone fixed in config); one A record, so one owner |
 | cloudflare_id | text | CF record id once created |
 | created_at | timestamptz | |
 
-One record per forward, `A` berg_ipv4 + `AAAA` berg_ipv6 via CF API.
-Renaming = delete + create (core handles the CF call).
+`CHECK ((forward_id IS NULL) <> (host_id IS NULL))` — exactly one owner. A tunnel
+is reached at one IP and the port selects the service, so a **host** record
+(`gsix.nada.mu`) serves `:25502` and `:19134` alike, while a **forward** record
+pins one port. Global uniqueness of the name stays: Cloudflare holds one A
+record per name, and a second row for the same name could not be applied.
+`A` berg_ipv4 + `AAAA` berg_ipv6 via CF API. Renaming = delete + create
+(core handles the CF call).
 
 ### 3.6 events (audit log)
 
@@ -283,7 +289,7 @@ and, later, the panel activity feed.
 |---|---|---|---|---|
 | create/delete/edit host (keys, consumer, endpoint) | ✔ | — | — | ✔ |
 | create/delete forward on the host | ✔ | — | — | ✔ |
-| create/delete DNS record on a forward | ✔ | — | — | ✔ |
+| create/delete DNS record on a forward or the host | ✔ | — | — | ✔ |
 | download host wg config | ✔ | ✔ | — | ✔ |
 | download consumer wg config | ✔ | ✔ | — | ✔ |
 | suspend host | ✔ | — | — | ✔ |
@@ -376,15 +382,18 @@ GET    /api/v1/hosts/{id}/config/consumer  # rendered wg-quick conf (consumer pe
 GET    /api/v1/hosts/{id}/forwards
 POST   /api/v1/hosts/{id}/forwards      # client only (§4)
 DELETE /api/v1/hosts/{id}/forwards/{fid}
-GET    /api/v1/hosts/{id}/dns           # forward DNS records for host
-POST   /api/v1/forwards/{fid}/dns       # {name} -> record + CF sync
+GET    /api/v1/hosts/{id}/dns           # host record + per-forward records
+POST   /api/v1/hosts/{id}/dns          # {name} -> name for every port + CF sync
+DELETE /api/v1/hosts/{id}/dns
+POST   /api/v1/forwards/{fid}/dns       # {name} -> record for one port + CF sync
 DELETE /api/v1/forwards/{fid}/dns
 
 POST   /api/v1/reconcile                # SIGUSR1-equivalent: trigger loop NOW
 GET    /api/v1/status                   # drift report (last apply, diffs)
 ```
 
-DNS records (`/forwards/{fid}/dns`, `dns_records`, Cloudflare upsert/prune)
+DNS records (`/hosts/{id}/dns` and `/forwards/{fid}/dns`, `dns_records`,
+Cloudflare upsert/prune)
 synchronize `A` (and optional `AAAA`) records for active hosts when
 `DYATEL_CLOUDFLARE_TOKEN` is configured; when the token is absent, forwards
 remain usable via `IP:port`. Records are owned by comment prefix `dyatel `

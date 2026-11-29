@@ -419,7 +419,14 @@ func (r *Reconciler) syncDNS(ctx context.Context) error {
 	var firstErr error
 	for _, rec := range recs {
 		fqdn := strings.ToLower(rec.Name)
-		comment := fmt.Sprintf("dyatel node=%s fwd=%s", r.cfg.Node, rec.ForwardID)
+		// The comment is how pruning recognises its own records later: a host
+		// record names the host, a forward record names the forward. Deref
+		// explicitly so a nil pointer prints as a value, not as 0x…
+		owner := fmt.Sprintf("host=%v", derefUUID(rec.HostID))
+		if rec.HostID == nil {
+			owner = fmt.Sprintf("fwd=%v", derefUUID(rec.ForwardID))
+		}
+		comment := fmt.Sprintf("dyatel node=%s %s", r.cfg.Node, owner)
 		cfID, err := r.dns.UpsertForwardRecord(ctx, r.cfg.DNSZone, fqdn, ipv4, ipv6, comment)
 		if err != nil {
 			if firstErr == nil {
@@ -875,4 +882,13 @@ func atoi(s string) int64 {
 	var n int64
 	fmt.Sscanf(s, "%d", &n)
 	return n
+}
+
+// derefUUID prints a nullable id in a Cloudflare comment without the pointer
+// form, so the comment stays readable and stable across runs.
+func derefUUID(u *uuid.UUID) string {
+	if u == nil {
+		return "-"
+	}
+	return u.String()
 }

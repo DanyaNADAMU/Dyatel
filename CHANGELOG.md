@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.3] - 2026-11-29
+
+### Added
+- **A DNS name can belong to the host instead of one forward**:
+  `POST /api/v1/hosts/{id}/dns` binds a name that resolves for **every** port
+  the host publishes — `gsix.nada.mu:25502` and `gsix.nada.mu:19134` are the
+  same machine because the name is an A record for the proxer and the port
+  selects the service. Migration 0006 makes `dns_records.forward_id` nullable,
+  adds `host_id`, and enforces `exactly one owner`; the name stays globally
+  unique because Cloudflare holds one A record per name.
+- `dyatelctl forwards dns list` now reports the scope (`host` / `forward`) and
+  the owning id; the panel offers the host-level name next to the forwards.
+
 ## [v2.7.2] - 2026-11-29
 
 ### Fixed
