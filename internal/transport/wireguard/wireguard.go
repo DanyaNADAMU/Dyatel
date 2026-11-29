@@ -29,18 +29,31 @@ type WG struct {
 
 func New(cfg *config.Config) *WG { return &WG{cfg: cfg} }
 
+// IFLen is the kernel's interface-name limit (IFNAMSIZ-1). Anything longer is
+// rejected by `ip link add`, so the name has to fit before it is allocated.
+const IFLen = 15
+
 // InterfaceName returns the per-host berg-side wg interface name.
 // Transport-tagged prefix (awd- for amneziawg) so the two families
 // never collide in the 15-char kernel namespace and prune can tell
 // them apart by prefix alone.
 func InterfaceName(h store.Host) string {
+	return InterfaceNameFor(h.Name, h.Transport)
+}
+
+// MaxNameFor is how many characters of a host name survive next to a prefix.
+func MaxNameFor(prefix string) int { return IFLen - len(prefix) }
+
+// InterfaceNameFor is InterfaceName for a name that does not exist yet: the
+// API needs to know the interface before the host row is created, and it must
+// ask the transport package rather than re-implement the prefix rules.
+func InterfaceNameFor(name, transport string) string {
 	prefix := "wgd-"
-	if h.Transport == "amneziawg" {
+	if transport == "amneziawg" {
 		prefix = "awd-"
 	}
-	max := 15 - len(prefix)
-	n := h.Name
-	if len(n) > max {
+	n := name
+	if max := MaxNameFor(prefix); len(n) > max {
 		n = n[:max]
 	}
 	return prefix + n

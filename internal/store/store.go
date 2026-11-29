@@ -196,6 +196,16 @@ func (s *Store) CreateHost(ctx context.Context, h *Host) error {
 		h.ConsumerWGPublicKey, h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6,
 		h.Endpoint, h.Transport, h.ListenPort, h.Params, h.Keepalive).
 		Scan(&h.ID)
+	if err != nil {
+		// hosts.name is globally unique: a second host with the same name is
+		// the caller's mistake, not a server fault, so it must not surface as
+		// a raw SQL error and a 500.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return ErrConflict
+		}
+		return err
+	}
 	// The insert hard-codes the initial state; RETURNING only fills ID,
 	// so mirror it into the struct the caller serializes back to the API.
 	h.State = "active"
