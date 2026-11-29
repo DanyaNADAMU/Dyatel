@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.6.0] - 2026-11-29
+
+### Added
+- **Rootless client `dyatelctl up`**: the tunnel now runs inside the CLI on an
+  embedded `amneziawg-go` device with a gVisor `tun/netstack`, so a machine
+  behind NAT needs no root, no `/dev/net/tun`, no `wg-quick` and no firewall
+  changes — for both WireGuard and AmneziaWG (the same engine speaks stock WG
+  when no obfuscation knobs are present). `up` pulls the rendered config and
+  the forwards from the API, re-syncs them every `--poll` tick, falls back to
+  the last known set when the API is unreachable, and keeps working offline
+  from a file (`--config` + `--forward`, the Tier-0 path). Forwards are
+  bridged to `127.0.0.1:<target_port>` for TCP and UDP.
+- `dyatelctl hosts keygen`-style flow stays BYOK: `--key FILE` feeds the local
+  private key, and the daemon still never sees it.
+
+### Changed
+- **Rendered `Endpoint` is the proxer's direct IPv4** (`DYATEL_PUBLIC_IPV4`),
+  falling back to `DYATEL_PUBLIC_ENDPOINT` only when no address is configured.
+  Client machines behind a fake-IP DNS proxy (Clash/Mihomo hands out
+  `198.18.0.76` for `api.nada.mu`) or with AAAA-first resolvers previously
+  sent handshakes into a dead path.
+
 ## [v2.5.0] - 2026-11-29
 
 ### Added

@@ -394,6 +394,23 @@ and returns `202 {reconcile_queued}`. Actual network application
 happens in the loop (§6). `GET /status` tells whether desired ==
 applied.
 
+### 4→5 ter. Rootless client (`dyatelctl up`)
+
+A machine behind NAT often has no root, and `wg-quick` needs
+`CAP_NET_ADMIN`. `dyatelctl up` therefore runs the tunnel in user space:
+an embedded `amneziawg-go` device with a `tun/netstack` (gVisor) stack,
+so no `/dev/net/tun`, no firewall edits and no `sudo` are involved. The same
+engine covers both transports — with AWG knobs it speaks AmneziaWG, without
+them stock WireGuard. Forwards are bridged from the tunnel address to
+`127.0.0.1:<target_port>` (TCP and UDP) and re-synced every `--poll` tick;
+a control-plane outage keeps the tunnel and the last forward set running
+(degraded data plane).
+
+Rendered `Endpoint` values use the proxer's explicit public IPv4
+(`DYATEL_PUBLIC_IPV4`) and only fall back to `DYATEL_PUBLIC_ENDPOINT`: local
+fake-IP DNS proxies and AAAA-first resolvers must not hijack the tunnel's UDP
+path. Servers keep the classic `wg-quick`/`awg-quick` path (Tier 0).
+
 ### 4→5 bis. Rendering
 
 Client-side wg-quick config (the client dials the proxer):

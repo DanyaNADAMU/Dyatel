@@ -78,6 +78,25 @@ dyatelctl hosts config <host-id> client --out /etc/wireguard/dyatel.conf
 sed -i "s|{{PRIVATE_KEY}}|$(cat /etc/dyatel-client.key)|" /etc/wireguard/dyatel.conf
 ```
 
+### 1.3a Rootless-вариант: `dyatelctl up` (без root и без wg-quick)
+
+На машине без root (ноутбук, общий хост, приглашённый потребитель) можно не
+трогать `wg-quick` вовсе: туннель живёт внутри `dyatelctl` на встроенном
+userspace-устройстве — без `/dev/net/tun`, без правки файрвола, без `sudo`.
+
+```bash
+wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key   # BYOK-ключ
+# ...зарегистрируйте его публичную половину на хосте, затем:
+dyatelctl up <host-id> --key ~/.config/dyatel.key
+```
+
+`up` забирает отрендеренный конфиг, каждые 15 секунд пересинхронизирует
+опубликованные форварды и сам держит туннель; трафик форвардов приходит на
+`127.0.0.1:<target>` (меняется через `--target-host`). Поддерживаются оба
+транспорта — по умолчанию AmneziaWG; `--endpoint` переопределяет адрес
+проксера, если локальный DNS подменяет IP. Офлайн/Tier-0:
+`dyatelctl up --config file.conf --forward 25565/tcp --key ~/.config/dyatel.key`.
+
 ### 1.4 Поднимите туннель
 
 ```bash

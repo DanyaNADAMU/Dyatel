@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"nadamu/dyatel/internal/tunnel"
+
+	"github.com/spf13/cobra"
+)
+
+// up runs the tunnel on the machine that has to be reached (the client side
+// behind NAT, or an invited consumer). Everything happens in user space: no
+// root, no /dev/net/tun, no wg-quick and no firewall edits on this host.
+var upCmd = &cobra.Command{
+	Use:   "up HOSTID",
+	Short: "Run the tunnel in user space (no root, no wg-quick)",
+	Long: "up brings the WireGuard/AmneziaWG tunnel up entirely in this process:\n" +
+		"an embedded userspace device owns its own TCP/IP stack, so the host needs\n" +
+		"no root, no TUN device and no firewall changes. Forwards published on the\n" +
+		"host are bridged from the tunnel address to a local service.\n\n" +
+		"Managed mode pulls the rendered config, the forwards and re-syncs them on\n" +
+		"a timer. Offline mode (--config) consumes a wg-quick file plus --forward\n" +
+		"specs, which keeps the Tier-0 path usable without any daemon.",
+	Args: cobra.ExactArgs(1),
+	RunE: runUp,
+}
+
+func runUp(cmd *cobra.Command, args []string) error {
+	keyFile, _ := cmd.Flags().GetString("key")
+	cfgFile, _ := cmd.Flags().GetString("config")
+	targetHost, _ := cmd.Flags().GetString("target-host")
+	poll, _ := cmd.Flags().GetDuration("poll")
+	endpoint, _ := cmd.Flags().GetString("endpoint")
+	specs, _ := cmd.Flags().GetStringSlice("forward")
+
+	// Private key material stays read-only and local; the daemon never has it.
+	priv := ""
+	if keyFile != "" {
+		b, err := os.ReadFile(keyFile)
+		if err != nil {
+			return fmt.Errorf("read key: %w", err)
+		}
+		priv = strings.TrimSpace(string(b))
+	}
+
+	logf := func(format string, a ...any) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "dyatelctl up: "+format+"\n", a...)
+	}
+
+	var (
+		cfg    *tunnel.Config
+		runner *tunnel.Runner
+		pull   func(context.Context) ([]tunnel.Forward, error)
+	)
+
+	if cfgFile != "" {
+		// Tier 0: everything comes from the file, no API at all.
+		raw, err := os.ReadFile(cfgFile)
+		if err != nil {
+			return fmt.Errorf("read config: %w", err)
+		}
+		cfg, err = tunnel.ParseWGQuick(raw, priv)
+		if err != nil {
+			return err
+		}
+		fwds := make([]tunnel.Forward, 0, len(specs))
+		for _, s := range specs {
+			f, err := tunnel.ParseForward(s)
+			if err != nil {
+				return err
+			}
+			fwds = append(fwds, f)
+		}
+		pull = func(context.Context) ([]tunnel.Forward, error) { return fwds, nil }
+	} else {
+		c, err := clientFrom(cmd)
+		if err != nil {
+			return err
+		}
+		hostID := args[0]
+		raw, err := c.ClientConfig(hostID)
+		if err != nil {
+			return err
+		}
+		cfg, err = tunnel.ParseWGQuick(raw, priv)
+		if err != nil {
+			return err
+		}
+		pull = func(ctx context.Context) ([]tunnel.Forward, error) {
+			fs, err := c.ListForwards(hostID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]tunnel.Forward, 0, len(fs))
+			for _, f := range fs {
+				out = append(out, tunnel.Forward{Proto: f.Proto, TargetPort: f.TargetPort})
+			}
+			return out, nil
+		}
+	}
+	if err := cfg.OverrideEndpoint(endpoint); err != nil {
+		return err
+	}
+
+	runner, err := tunnel.Start(cfg, targetHost, func(f string, a ...any) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "dyatelctl up: "+f+"\n", a...)
+	})
+	if err != nil {
+		return err
+	}
+	defer runner.Close()
+	logf("tunnel up, proxer %s, address %s", runner.Endpoint(), strings.Join(cfg.Addresses, ", "))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	syncOnce := func() {
+		want, err := pull(ctx)
+		if err != nil {
+			// Degraded data plane: keep the tunnel and the last forward set.
+			logf("forward sync failed (keeping current set): %v", err)
+			return
+		}
+		if err := runner.SyncForwards(ctx, want); err != nil {
+			logf("forward error: %v", err)
+		}
+	}
+	syncOnce()
+
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			logf("shutting down")
+			return nil
+		case <-tick.C:
+			syncOnce()
+		}
+	}
+}
+
+func init() {
+	upCmd.Flags().String("key", "", "file with the wg private key (BYOK; never sent to the daemon)")
+	upCmd.Flags().String("config", "", "offline mode: wg-quick config file instead of the daemon API")
+	upCmd.Flags().StringSlice("forward", nil, "offline mode: forwards as PORT[/tcp|/udp] (repeatable)")
+	upCmd.Flags().String("target-host", "127.0.0.1", "local host the tunnel traffic is delivered to")
+	upCmd.Flags().Duration("poll", 15*time.Second, "how often forwards are re-synced from the daemon")
+	upCmd.Flags().String("endpoint", "", "override the proxer address rendered in the config (host:port)")
+	rootCmd.AddCommand(upCmd)
+}

@@ -152,6 +152,16 @@ func (c *Config) GatewayIP(transport string) string {
 	return ip.String()
 }
 
+// TunnelEndpointHost is the address clients dial for WG/AWG handshakes. A
+// configured public IPv4 wins: local fake-IP DNS proxies and AAAA-first
+// resolvers on client machines must never hijack the tunnel's UDP path.
+func (c *Config) TunnelEndpointHost() string {
+	if ip := strings.TrimSpace(c.PublicIPv4); ip != "" {
+		return ip
+	}
+	return c.PublicEndpointHost
+}
+
 // GatewayIPv6 is the gateway address inside the transport's IPv6 network.
 func (c *Config) GatewayIPv6(transport string) string {
 	_, cidr, err := net.ParseCIDR(c.NetV6(transport))

@@ -3,6 +3,7 @@ package wireguard
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 
 	"golang.org/x/crypto/curve25519"
 )
@@ -37,4 +38,18 @@ func GenerateKeypair() (string, string, error) {
 	priv[31] &= 127
 	priv[31] |= 64
 	return base64.StdEncoding.EncodeToString(priv[:]), base64.StdEncoding.EncodeToString(pub[:]), nil
+}
+
+// PublicKey derives the base64 public key from a base64 private key, so a
+// client can prove which key the daemon should register.
+func PublicKey(privB64 string) (string, error) {
+	priv, err := base64.StdEncoding.DecodeString(privB64)
+	if err != nil || len(priv) != 32 {
+		return "", fmt.Errorf("bad private key")
+	}
+	pub, err := curve25519.X25519(priv, curve25519.Basepoint)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(pub), nil
 }
