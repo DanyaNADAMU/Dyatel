@@ -131,7 +131,10 @@
 
 - name: Build dyatel-core binary on the control host  # noqa command-instead-of-module
   ansible.builtin.command:
-    cmd: "{{ dyatel_core_go_bin }} build -trimpath -buildvcs=false -o /tmp/dyatel-core-build ./cmd/dyatel-core"
+    cmd: >-
+      {{ dyatel_core_go_bin }} build -trimpath -buildvcs=false
+      -ldflags '-X main.version={{ dyatel_core_build_version }}'
+      -o /tmp/dyatel-core-build ./cmd/dyatel-core
     chdir: "{{ dyatel_core_local_src }}"
   delegate_to: localhost
   become: false
@@ -170,7 +173,10 @@
 
 - name: Build dyatelctl binary on the control host  # noqa command-instead-of-module
   ansible.builtin.command:
-    cmd: "{{ dyatel_core_go_bin }} build -trimpath -buildvcs=false -o /tmp/dyatelctl-build ./cmd/dyatelctl"
+    cmd: >-
+      {{ dyatel_core_go_bin }} build -trimpath -buildvcs=false
+      -ldflags '-X main.version={{ dyatel_core_build_version }}'
+      -o /tmp/dyatelctl-build ./cmd/dyatelctl
     chdir: "{{ dyatel_core_local_src }}"
   delegate_to: localhost
   become: false
@@ -202,6 +208,32 @@
     group: root
     mode: "0755"
   when: (dyatel_core_ctl_target_binary.stat.checksum | default('')) != (dyatel_core_ctl_local_binary.stat.checksum | default(''))
+  tags: [build]
+
+# The shipped binaries must be able to name themselves. A host answering "dev"
+# is exactly what made it impossible to tell which release was live during the
+# v2.7.5/v2.7.6 investigation, so the deploy proves the stamp rather than
+# trusting the build step.
+- name: Verify the shipped binaries report the built version  # noqa command-instead-of-module
+  ansible.builtin.command:
+    cmd: "{{ item }} --version"
+  loop:
+    - "{{ dyatel_core_binary }}"
+    - "{{ dyatel_core_ctl_binary }}"
+  register: dyatel_core_version_check
+  changed_when: false
+  tags: [build]
+
+# A separate assert, because `item` inside a looped task is the loop value (the
+# binary path), not that iteration's result.
+- name: Assert the stamp reached the target
+  ansible.builtin.assert:
+    that: dyatel_core_build_version | string in item.stdout
+    fail_msg: "{{ item.item }} reports '{{ item.stdout | trim }}', expected {{ dyatel_core_build_version }}"
+    quiet: true
+  loop: "{{ dyatel_core_version_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
   tags: [build]
 
 # --- Xray (RFC §3 xray-vless: one aggregate config per node) ---

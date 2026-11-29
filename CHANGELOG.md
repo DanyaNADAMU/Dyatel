@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.7] - 2026-11-29
+
+### Fixed
+- **A host could not name the release it ran**: the deploy role built both
+  binaries without `-ldflags`, so `dyatel-core --version` answered `dev` on
+  every host — the one question that matters when production misbehaves after
+  a deploy, and exactly what was missing during the v2.7.5/v2.7.6
+  investigation. The version now comes from `git describe` of the checkout the
+  role builds from, and the role proves the stamp on the target by running
+  `--version` on both shipped binaries, failing the deploy if they disagree.
+
 ## [v2.7.6] - 2026-11-29
 
 ### Fixed
