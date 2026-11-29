@@ -27,6 +27,19 @@ existing **nginx** (AGENTS.md §11) — no new reverse proxy.
 Core language is **Go**, CLI is Go (cobra), panel is React+Vite+TS.
 Rationale in §12.
 
+### 1.1 Roles (canonical names)
+
+| role | who it is | what it runs |
+|---|---|---|
+| **Server** (`сервер`) | control plane | PostgreSQL `dyatel` + the web panel (Authentik beside it) |
+| **Proxer** (`проксер`) | public-address gateway | `dyatel-core`: terminates WG/AWG/VLESS, owns UFW/NAT/DNS, forwards public ports into a tunnel |
+| **Client** (`клиент`) | NAT-behind machine the traffic is proxied to | only `wg-quick`/`awg-quick` and its own private key; owns the host row |
+| **Consumer** (`потребитель`) | optional invited second user | its own BYOK peer dialing the same tunnel for private access |
+
+One machine may hold several roles (production `glacier` is Server **and**
+Proxer today). The core keeps a single host entity and never invents separate
+subsystems for the roles.
+
 ## 2. Requirements
 
 1. A registered user (Authentik) can register their server as a
@@ -110,25 +123,28 @@ sends it empty.
 |---|---|---|
 | id | uuid pk | |
 | name | text not null unique | `[a-z0-9-]{2,32}`, used in DNS labels |
-| owner_id | uuid not null references users | who runs the server |
-| consumer_id | uuid not null references users, ≠ owner_id | who consumes the tunnel |
-| wg_public_key | text not null | peer key — **supplied by the owner (BYOK), never core-generated** |
+| owner_id | uuid not null references users | who runs the **client** machine |
+| consumer_id | uuid not null references users, ≠ owner_id | the invited **consumer** peer |
+| wg_public_key | text not null | client peer key — **supplied by the client (BYOK), never core-generated** |
 | wg_preshared_key | text not null | generated at insert (core; shared secret of the pair) |
-| gw_private_key | text not null | berg-side keypair for this host, core-generated |
-| gw_public_key | text not null | handed to the host |
-| tunnel_ipv4 | inet not null unique | `10.13.36.x/32` |
-| tunnel_ipv6 | inet not null unique | `fd00:36::x/128` |
-| endpoint | text | `host:port` the host dials in from (may be dynamic, i.e. null) |
+| gw_private_key | text not null | proxer-side keypair for this host, core-generated |
+| gw_public_key | text not null | handed to the client and the consumer |
+| tunnel_ipv4 | inet not null unique | `10.66.66.x/32` (WG) / `10.77.77.x/32` (AWG), unique per node |
+| tunnel_ipv6 | inet not null unique | `fd66:66::x/128` (WG) / `fd77:77::x/128` (AWG), unique per node |
+| endpoint | text | recorded dial-in `host:port` of the client (dynamic/NAT, may be null) |
 | transport | text not null default 'wireguard' | `wireguard \| amneziawg \| xray-vless` (§3.4a) |
-| listen_port | int not null unique | berg-side port, allocated by core per host |
+| listen_port | int not null unique | proxer-side listen port, allocated by core per host |
 | params | jsonb not null default '{}' | transport-specific knobs |
 | keepalive | int not null default 25 | |
 | state | text not null default 'active' | `active \| suspended` |
 | created_at / updated_at | timestamptz | |
 
-Tunnel IPs are allocated from a free list in
-`10.13.36.0/24` / `fd00:36::/64` (first-fit, `.2`–`.250`; `.1` is berg).
-Constraint `owner_id <> consumer_id` enforces the trust pair.
+Tunnel IPs are allocated from a free list inside the transport's network pair
+(v2.3+: `10.66.66.0/24` + `fd66:66::/64` for WireGuard, `10.77.77.0/24` +
+`fd77:77::/64` for AmneziaWG; staging uses its own disjoint pairs). `.1` is the
+gateway on the proxer; other addresses are first-fit from `host_ip_min` upward
+so memorable pins stay possible. Constraint `owner_id <> consumer_id`
+enforces the trust pair.
 
 ### 3.4 forwards
 
@@ -142,8 +158,8 @@ Constraint `owner_id <> consumer_id` enforces the trust pair.
 | label | text not null | e.g. `minecraft` |
 | created_at | timestamptz | |
 
-Unique `(host_id, public_port, proto)`. **Created by the consumer.**
-The consumer may only reference their own consumed host.
+Unique `(host_id, public_port, proto)`. **Created by the client** (the
+machine being exposed); see the permission matrix in §4.
 
 ### 3.4a transports (multi-tunnel support)
 
@@ -190,9 +206,9 @@ Each transport is a Go interface in core:
 
 ```go
 type Transport interface {
-    RenderProxerConfig(h Host) ([]byte, error)  // owner-side conf
-    RenderClientConfig(h Host) ([]byte, error)  // consumer-side conf
-    ApplyDesired(hosts []Host) error            // berg-side apply
+    RenderClientConfig(h Host) ([]byte, error)    // client-side conf
+    RenderConsumerConfig(h Host) ([]byte, error)  // consumer-side conf
+    ApplyDesired(hosts []Host) error              // proxer-side apply
     Drift(hosts []Host) ([]Diff, error)          // parse live state
 }
 ```
@@ -203,13 +219,13 @@ renderer differs, model identical), Xray is a later phase.
 ### 3.4b key custody (BYOK)
 
 **The core never generates or sees a user-side private key.**
-The owner (`проксер`) and the consumer (`клиент`) each generate
+The client (`клиент`) and the consumer (`потребитель`) each generate
 their own keypair locally (`dyatelctl genkeys`, or
 `wg genkey` / `awg genkey` / xray `x25519` by hand) and submit
 only public keys. What the core does generate and store:
 - the **PSK** (it is a shared secret of the pair anyway);
-- the **berg-side keypair** (`gw_*` columns) — the core operates
-  berg's tunnel interface, so its private key is the core's own,
+- the **proxer-side keypair** (`gw_*` columns) — the core operates
+  the proxer's tunnel interface, so its private key is the core's own,
   not a user secret.
 Config rendering works on **public material only**: the core's
 `GET .../config` returns a template with a `{{private_key}}`
@@ -220,13 +236,13 @@ it never had one.
 
 ### 3.4c bring-up paths (manual or Ansible, per side)
 
-Both roles (проксер and клиент) can bring up their side either
-way; identical rendered configs, identical transports:
+Both user sides (client and consumer) bring up their side either way;
+identical rendered configs, identical transports:
 
 | side | manual | Ansible role (`ansible/roles/…`) |
 |---|---|---|
-| proxer (owner) | `dyatelctl genkeys` → `POST /hosts` → `dyatelctl config proxer` → `wg-quick up` / `awg-quick up` / `xray -c` | `dyatel_proxer` |
-| client (consumer) | `dyatelctl genkeys` → `dyatelctl config client` → same commands | `dyatel_client` |
+| client | `dyatelctl config <id> client` → fill the private key → `wg-quick up` / `awg-quick up` / `xray -c` | `dyatel_client` |
+| consumer | `dyatelctl config <id> consumer` → same commands | `dyatel_consumer` |
 
 | transport | package | config artifact | systemd unit |
 |---|---|---|---|
@@ -272,7 +288,7 @@ and, later, the panel activity feed.
 | suspend host | ✔ | — | — | ✔ |
 | list all users / hosts / events | — | — | — | ✔ |
 
-Rationale: forwards are published **by the owner**, not the consumer —
+Rationale: forwards are published **by the client**, not the consumer —
 the person who runs the service decides what of their machine is
 exposed on the public gateway, and the firewall/NAT they own is what
 gets opened. The consumer's role is to dial in and consume the tunnel;
@@ -285,23 +301,23 @@ either side). Admins are moderators: global visibility + override,
 never needed for the happy path. Nobody else sees anything.
 
 **How roles are acquired** (no self-service consumership):
-- **owner** — self-service: `POST /hosts` with a WG public key
+- **client** (host owner) — self-service: `POST /hosts` with a WG public key
   (generated locally, §3.4b). You own what you created.
-- **consumer** — invitation only: the owner names another Authentik
+- **consumer** — invitation only: the client names another Authentik
   user as consumer at host creation (or later via `PATCH`). The
   named user becomes consumer of *that host*, nothing more.
   `owner_id <> consumer_id` is enforced.
 - **admin** — Authentik group or break-glass creds (§3.1).
-- A user can be owner of their hosts and consumer of others' at
+- A user can be client of their hosts and consumer of others' at
   the same time. Roles are per-host relations, not profile flags.
 
 ## 4a. Host provisioning flow (what "allocate port + IPs + config" means)
 
 `POST /hosts` (owner action) triggers, in one transaction:
 
-1. **Keys** (§3.4b BYOK): the owner submits their **public** key
+1. **Keys** (§3.4b BYOK): the client submits their **public** key
    (generated locally); the core generates the PSK and the
-   berg-side keypair. No user private key ever reaches the core.
+   proxer-side keypair. No user private key ever reaches the core.
 2. **Allocation from core-owned pools** (config bounds, tracked in
    the `hosts` table, freed on delete):
    - `listen_port` — one UDP port on berg per host (per-host
@@ -315,7 +331,7 @@ never needed for the happy path. Nobody else sees anything.
    (`wg syncconf` — no bounce), opens `listen_port` in UFW with a
    `Dyatel host=<name>` comment.
 
-The owner's remaining work: §3.4c — manual
+The client's remaining work: §3.4c — manual
 (`genkeys` → `config proxer` → `wg-quick up`) or the
 `dyatel_proxer` Ansible role. Either way no user private key
 touches the core, and no transport logic lives outside it.
@@ -332,7 +348,7 @@ glacier (195.58.153.219), not berg, and has no AAAA. The vhost
 name gets an explicit DNS record at deploy time, inside the
 AGENTS.md §10 whitelist. Auth via PAT bearer, OIDC bearer
 (panel), or the break-glass admin login (§3.1).
-403 semantics: owner/consumer checks as §4.
+403 semantics: client/consumer checks as §4.
 
 ```
 POST   /api/v1/users/me                # idempotent provision on first auth
@@ -344,14 +360,15 @@ DELETE /api/v1/tokens/{id}             # revoke (not rotate)
 
 GET    /api/v1/events?limit=           # own audit trail; admins see all
 
-GET    /api/v1/hosts                   # mine as owner + mine as consumer
-POST   /api/v1/hosts                   # {name, wg_public_key, consumer}
+GET    /api/v1/hosts                   # mine as client + mine as consumer
+POST   /api/v1/hosts                   # {name, wg_public_key, consumer, transport (default amneziawg)}
 PATCH  /api/v1/hosts/{id}              # endpoint, keepalive, consumer
 DELETE /api/v1/hosts/{id}
-GET    /api/v1/hosts/{id}/config        # rendered wg-quick conf (host side)
+GET    /api/v1/hosts/{id}/config/client    # rendered wg-quick conf (client side)
+GET    /api/v1/hosts/{id}/config/consumer  # rendered wg-quick conf (consumer peer)
 
 GET    /api/v1/hosts/{id}/forwards
-POST   /api/v1/hosts/{id}/forwards      # owner only (§4)
+POST   /api/v1/hosts/{id}/forwards      # client only (§4)
 DELETE /api/v1/hosts/{id}/forwards/{fid}
 GET    /api/v1/hosts/{id}/dns           # forward DNS records for host
 POST   /api/v1/forwards/{fid}/dns       # {name} -> record + CF sync
@@ -379,18 +396,18 @@ applied.
 
 ### 4→5 bis. Rendering
 
-Host-side wg-quick config (consumer's server dials berg):
+Client-side wg-quick config (the client dials the proxer):
 
 ```ini
 [Interface]
 Address    = {tunnel_ipv4}/32, {tunnel_ipv6}/128
-PrivateKey = <consumer private key — generated by core, returned once>
-DNS        = 10.13.36.1
+PrivateKey = {{PRIVATE_KEY}}   # filled in locally; the core never sees it
+# (no DNS line: the tunnel is split, only the gateway is routed)
 
 [Peer]
 PublicKey     = {gw_public_key}
 PresharedKey  = {wg_preshared_key}
-AllowedIPs    = 10.13.36.1/32, fd00:36::1/128
+AllowedIPs    = 10.66.66.1/32, fd66:66::1/128
 Endpoint      = berg.example:{listen_port}
 PersistentKeepalive = {keepalive}
 ```
@@ -537,7 +554,7 @@ that core answered `/status` after deploy.
 | phase | deliverable | done when |
 |---|---|---|
 | 0 (this doc) | RFC merged | user says ok |
-| 1 core (wg) | `cmd/dyatel-core`, migrations, reconcile, `/api/v1`, WG transport | **done**: node `berg` reconciles host `gsix-tunnel`; consumer LXC `gsix` handshakes and pings `10.13.36.1` + `fd00:36::1` end-to-end |
+| 1 core (wg) | `cmd/dyatel-core`, migrations, reconcile, `/api/v1`, WG transport | **done**: the proxer reconciles host `gsix-tunnel`; the client LXC `gsix` handshakes and pings `10.66.66.1` + `fd66:66::1` end-to-end |
 | 1b core (awg) | AWG transport plugin | same, via AWG client |
 | 2 CLI | `dyatelctl login/expose/status`, PAT auth | full cycle from terminal, zero curl |
 | 3 web | React+Vite+TS panel (shadcn/ui, tanstack-query) + Authentik OIDC | the "panel" the user asked for originally |
@@ -549,7 +566,8 @@ Postgres**. Staging/production split is by node column, not by host:
 local socket), berg itself runs node `berg` (API 127.0.0.1:8100, db over
 incusbr0 to the test VM, scram-sha-256). Port/IP allocators are global
 (wg 51820–51899/udp, awg 51900–51999/udp, xray 5200–5299/tcp; tunnel nets
-`10.13.36.0/24` + `fd00:36::/64`, core `.1`, gw `.2`, consumer `.3`).
+`10.66.66.0/24` + `fd66:66::/64` for WG, `10.77.77.0/24` + `fd77:77::/64` for
+AWG; gateway `.1`, then first-fit host/client/consumer addresses).
 `DYATEL_NODE` selects which hosts a node reconciles; `/status` reports
 per-node state. The existing `dyatel` DB on test is reused ("we do not
 own Postgres"). Node roles (v2.3): one **management node** (glacier) runs the panel and owns

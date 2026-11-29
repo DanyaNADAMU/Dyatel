@@ -341,15 +341,16 @@ func (c *Client) RegisterConsumerKey(id, publicKey string) error {
 	return err
 }
 
-// ProxerConfig returns the owner-side wg-quick configuration (text/plain).
-func (c *Client) ProxerConfig(id string) ([]byte, error) {
-	return c.Do(http.MethodGet, "/hosts/"+id+"/config/proxer", nil)
-}
-
-// ClientConfig returns the consumer-side configuration. The daemon answers
-// 412 until the consumer key is registered; that surfaces as *APIError.
+// ClientConfig returns the client-side wg-quick configuration (text/plain):
+// the machine behind NAT that the proxer forwards public ports to.
 func (c *Client) ClientConfig(id string) ([]byte, error) {
 	return c.Do(http.MethodGet, "/hosts/"+id+"/config/client", nil)
+}
+
+// ConsumerConfig returns the consumer-side configuration. The daemon answers
+// 412 until the consumer key is registered; that surfaces as *APIError.
+func (c *Client) ConsumerConfig(id string) ([]byte, error) {
+	return c.Do(http.MethodGet, "/hosts/"+id+"/config/consumer", nil)
 }
 
 // Forward mirrors the daemon wire format (same untagged-store serialization

@@ -135,15 +135,15 @@ func TestAgainstRealDaemon(t *testing.T) {
 	if err := admin.RegisterConsumerKey(h.ID, strings.Repeat("B", 44)); err != nil {
 		t.Fatalf("register consumer key: %v", err)
 	}
-	cfgText, err := admin.ClientConfig(h.ID)
+	cfgText, err := admin.ConsumerConfig(h.ID)
 	if err != nil {
-		t.Fatalf("client config after key registration: %v", err)
+		t.Fatalf("consumer config after key registration: %v", err)
 	}
 	if !strings.HasPrefix(string(cfgText), "[Interface]") {
-		t.Fatalf("client config text: %q", cfgText)
+		t.Fatalf("consumer config text: %q", cfgText)
 	}
-	if _, err := admin.ProxerConfig(h.ID); err != nil {
-		t.Fatalf("proxer config: %v", err)
+	if _, err := admin.ClientConfig(h.ID); err != nil {
+		t.Fatalf("client config: %v", err)
 	}
 
 	f, err := admin.CreateForward(h.ID, CreateForwardRequest{

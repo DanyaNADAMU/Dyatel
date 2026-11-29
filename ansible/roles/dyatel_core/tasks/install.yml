@@ -41,6 +41,30 @@
   notify: Apply dyatel sysctl
   tags: [config, firewall]
 
+# Plain WireGuard needs the kernel module present at boot. dyatel-core runs
+# with ProtectKernelModules=true (it must not load modules itself), so an
+# on-demand `ip link add wgd-* type wireguard` cannot autoload it: without
+# this drop-in a reboot leaves every wgd-* host unable to come up while AWG
+# (userspace amneziawg-go, type tun) keeps working.
+- name: Deploy wireguard kernel module autoload drop-in
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/60-ansible-dyatel.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (role dyatel_core): the data plane's plain
+      # WireGuard transport needs the module loaded before dyatel-core
+      # reconciles its wgd-* interfaces.
+      wireguard
+  tags: [config, firewall]
+
+- name: Load the wireguard kernel module now
+  community.general.modprobe:
+    name: wireguard
+    state: present
+  tags: [config, firewall]
+
 # --- Database (RFC §9: one-shot dyatel db + role) ---
 
 - name: Discover installed PostgreSQL cluster version

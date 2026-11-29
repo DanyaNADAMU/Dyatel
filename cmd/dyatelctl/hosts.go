@@ -251,16 +251,17 @@ var hostsRegisterKeyCmd = &cobra.Command{
 }
 
 var hostsConfigCmd = &cobra.Command{
-	Use:   "config HOSTID proxer|client",
+	Use:   "config HOSTID client|consumer",
 	Short: "Print a generated wireguard config",
-	Long: "Prints the rendered config for a host: 'proxer' is the gateway-side\n" +
-		"config, 'client' is the consumer-side config (it contains the consumer\n" +
-		"private key material and should be saved to a file with --out).",
+	Long: "Prints the rendered config for a host: 'client' is the client-side config\n" +
+		"(the NAT-behind machine the proxer forwards to), 'consumer' is the\n" +
+		"invited consumer's config (it contains private key material and should\n" +
+		"be saved to a file with --out).",
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		kind := args[1]
-		if kind != "proxer" && kind != "client" {
-			return fmt.Errorf("bad config kind %q: want proxer or client", kind)
+		if kind != "client" && kind != "consumer" {
+			return fmt.Errorf("bad config kind %q: want client or consumer", kind)
 		}
 		c, err := clientFrom(cmd)
 		if err != nil {
@@ -306,13 +307,13 @@ func hostKV(w io.Writer, h *client.Host) {
 func init() {
 	hostsCreateCmd.Flags().String("name", "", "host name (a-z0-9-)")
 	_ = hostsCreateCmd.MarkFlagRequired("name")
-	hostsCreateCmd.Flags().String("transport", "wireguard", "transport: wireguard or amneziawg")
+	hostsCreateCmd.Flags().String("transport", "amneziawg", "transport: amneziawg (default) or wireguard")
 	hostsCreateCmd.Flags().String("consumer-id", "", "consumer user id (uuid)")
 	_ = hostsCreateCmd.MarkFlagRequired("consumer-id")
 	hostsCreateCmd.Flags().String("wg-pubkey", "", "44-char wg public key (optional at creation)")
 	hostsCreateCmd.Flags().Int("keepalive", 0, "persistent keepalive seconds (default: daemon applies 25)")
 	hostsCreateCmd.Flags().String("params", "", "raw transport params (amneziawg junk header), valid json")
-	hostsCreateCmd.Flags().String("node", "", "gateway node to host this host on (default: this daemon; admin only)")
+	hostsCreateCmd.Flags().String("node", "", "proxer node to host this host on (default: this daemon; admin only)")
 	hostsCreateCmd.Flags().String("preferred-ipv4", "", "pin the tunnel IPv4 (e.g. 10.66.66.6)")
 	hostsCreateCmd.Flags().String("preferred-ipv6", "", "pin the tunnel IPv6 (e.g. fd66:66::6)")
 	hostsCreateCmd.Flags().Int("preferred-port", 0, "pin the transport listen port (e.g. 6666)")
@@ -338,6 +339,6 @@ func init() {
 	)
 	carapace.Gen(hostsConfigCmd).PositionalCompletion(
 		carapace.ActionValues(),
-		carapace.ActionValues("proxer", "client"),
+		carapace.ActionValues("client", "consumer"),
 	)
 }

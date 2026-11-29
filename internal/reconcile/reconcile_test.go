@@ -58,7 +58,7 @@ func TestTransportFromIfnameAndUnitName(t *testing.T) {
 
 func TestParseDump(t *testing.T) {
 	eps := map[string]Endpoint{
-		"proxer":   {PublicKey: "pk1"},
+		"client":   {PublicKey: "pk1"},
 		"consumer": {PublicKey: "pk2"},
 	}
 	dump := "gwpriv\tgwpub\t51820\toff\n" +
@@ -66,9 +66,9 @@ func TestParseDump(t *testing.T) {
 		"pk2\tpsk\t(none)\t10.66.66.3/32,fd66:66::3/128\t0\t0\t0\toff\n"
 	parseDump(dump, eps)
 
-	if eps["proxer"].Endpoint != "1.2.3.4:5555" || eps["proxer"].LastHandshake != "1700000000" ||
-		eps["proxer"].TransferRx != 120 || eps["proxer"].TransferTx != 340 {
-		t.Fatalf("unexpected proxer endpoint: %+v", eps["proxer"])
+	if eps["client"].Endpoint != "1.2.3.4:5555" || eps["client"].LastHandshake != "1700000000" ||
+		eps["client"].TransferRx != 120 || eps["client"].TransferTx != 340 {
+		t.Fatalf("unexpected client endpoint: %+v", eps["client"])
 	}
 	if eps["consumer"].Endpoint != "(none)" || eps["consumer"].LastHandshake != "0" ||
 		eps["consumer"].TransferRx != 0 || eps["consumer"].TransferTx != 0 {

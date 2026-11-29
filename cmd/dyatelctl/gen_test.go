@@ -39,18 +39,18 @@ func resetGenFlags(t *testing.T) {
 }
 
 func TestGenWireguard(t *testing.T) {
-	out := gen(t, "wireguard", "--name", "demo", "--port", "51821",
-		"--proxer-pubkey", "PROXERPUB", "--client-pubkey", "CLIENTPUB")
+	out := gen(t, "wireguard", "--name", "demo", "--transport", "wireguard", "--port", "51821",
+		"--client-pubkey", "CLIENTPUB", "--consumer-pubkey", "CONSUMERPUB")
 	for _, want := range []string{
-		"=== berg (gw) config ===",
+		"=== proxer (gw) config ===",
 		"ListenPort = 51821",
-		"PublicKey = PROXERPUB",
 		"PublicKey = CLIENTPUB",
-		"=== proxer config ===",
+		"PublicKey = CONSUMERPUB",
 		"=== client config ===",
+		"=== consumer config ===",
 		"Endpoint = dyatel.test.nada.mu:51821",
 		"# psk (generated): ",
-		"# berg gw private key (generated): ",
+		"# proxer gw private key (generated): ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("wireguard gen output missing %q\noutput:\n%s", want, out)
@@ -59,29 +59,44 @@ func TestGenWireguard(t *testing.T) {
 }
 
 func TestGenWireguardDefaultsSkipCoreListenIP(t *testing.T) {
-	out := gen(t, "wireguard", "--name", "demo", "--proxer-pubkey", "PROXERPUB")
-	// .1-.15 are reserved (gateway + infra), so the offline render starts at
-	// the first host address the daemon's allocator would hand out.
+	out := gen(t, "wireguard", "--name", "demo", "--transport", "wireguard", "--client-pubkey", "CLIENTPUB")
+	// .1 is the gateway, so the offline render starts at the first host
+	// address the daemon's allocator would hand out.
 	if !strings.Contains(out, "Address = 10.66.66.2/32") {
-		t.Errorf("proxer should default to 10.66.66.2 (first host address):\n%s", out)
+		t.Errorf("client should default to 10.66.66.2 (first host address):\n%s", out)
 	}
 	if strings.Count(out, "AllowedIPs = 10.66.66.2,") != 1 {
-		t.Errorf("proxer tunnel IP should appear exactly once in berg config:\n%s", out)
+		t.Errorf("client tunnel IP should appear exactly once in proxer config:\n%s", out)
 	}
 }
 
-func TestGenClientConfigSkippedWithoutConsumerKey(t *testing.T) {
+func TestGenConsumerConfigSkippedWithoutConsumerKey(t *testing.T) {
 	out := gen(t, "wireguard", "--name", "demo")
 	if !strings.Contains(out, "register a consumer BYOK key") {
-		t.Errorf("client config should be skipped with a hint:\n%s", out)
+		t.Errorf("consumer config should be skipped with a hint:\n%s", out)
 	}
-	if strings.Contains(out, "=== client config ===") {
-		t.Errorf("client config rendered without a consumer key:\n%s", out)
+	if strings.Contains(out, "=== consumer config ===") {
+		t.Errorf("consumer config rendered without a consumer key:\n%s", out)
+	}
+	if !strings.Contains(out, "=== client config ===") {
+		t.Errorf("client config must always render:\n%s", out)
+	}
+}
+
+// AmneziaWG is the default transport: a bare gen call must render AWG
+// obfuscation parameters and the AWG port pool, not plain wireguard.
+func TestGenDefaultsToAmneziaAWG(t *testing.T) {
+	out := gen(t, "wireguard", "--name", "demo", "--client-pubkey", "CLIENTPUB",
+		"--tunnel4", "10.77.77.2/32", "--tunnel6", "fd77:77::2/128")
+	for _, want := range []string{"ListenPort = 51900", "Jc = ", "Address = 10.77.77.2/32", "MTU = 1280"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("default gen should render amneziawg (%q missing):\n%s", want, out)
+		}
 	}
 }
 
 func TestGenAmneziaAWG(t *testing.T) {
-	out := gen(t, "wireguard", "--name", "demo", "--transport", "amneziawg", "--proxer-pubkey", "P")
+	out := gen(t, "wireguard", "--name", "demo", "--transport", "amneziawg", "--client-pubkey", "P")
 	for _, want := range []string{"ListenPort = 51900", "Jc = "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("amneziawg gen missing %q:\n%s", want, out)

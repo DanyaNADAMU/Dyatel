@@ -86,8 +86,8 @@ export const api = {
     }),
   deleteForwardDNS: (forwardId: string) =>
     req<void>(`/forwards/${forwardId}/dns`, { method: "DELETE" }),
-  proxerConfig: (id: string) => req<string>(`/hosts/${id}/config/proxer`),
   clientConfig: (id: string) => req<string>(`/hosts/${id}/config/client`),
+  consumerConfig: (id: string) => req<string>(`/hosts/${id}/config/consumer`),
   status: () => req<StatusResponse>("/status"),
   // Post-creation host edits: endpoint, keepalive and the invited consumer.
   patchHost: (

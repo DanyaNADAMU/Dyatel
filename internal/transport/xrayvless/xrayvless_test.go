@@ -165,16 +165,16 @@ func TestRenderServerConfigCertFiles(t *testing.T) {
 	}
 }
 
-func TestRenderClientConfig(t *testing.T) {
+func TestRenderConsumerConfig(t *testing.T) {
 	x := New(testCfg())
 	h := testHost(validParams)
 	fwds := []store.Forward{
 		{PublicPort: 18001, TargetPort: 22, Proto: "tcp", Label: "ssh"},
 		{PublicPort: 18002, TargetPort: 53, Proto: "udp", Label: "dns"},
 	}
-	out, err := x.RenderClientConfig(h, fwds)
+	out, err := x.RenderConsumerConfig(h, fwds)
 	if err != nil {
-		t.Fatalf("RenderClientConfig: %v", err)
+		t.Fatalf("RenderConsumerConfig: %v", err)
 	}
 	if low := strings.ToLower(string(out)); strings.Contains(low, "reality") {
 		t.Fatalf("rendered client config mentions reality:\n%s", out)
@@ -244,13 +244,13 @@ func TestRenderClientConfig(t *testing.T) {
 	}
 }
 
-func TestRenderClientConfigEndpointWithPort(t *testing.T) {
+func TestRenderConsumerConfigEndpointWithPort(t *testing.T) {
 	// proxer_endpoint may carry a port; the dokodemo destination host is
 	// still only the host part (target_port comes from the forward).
 	p := `{"sni":"a.example.com","uuid":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","proxer_endpoint":"198.51.100.7:8443"}`
-	out, err := New(testCfg()).RenderClientConfig(testHost(p), []store.Forward{{PublicPort: 18001, TargetPort: 22, Proto: "tcp"}})
+	out, err := New(testCfg()).RenderConsumerConfig(testHost(p), []store.Forward{{PublicPort: 18001, TargetPort: 22, Proto: "tcp"}})
 	if err != nil {
-		t.Fatalf("RenderClientConfig: %v", err)
+		t.Fatalf("RenderConsumerConfig: %v", err)
 	}
 	if strings.Contains(string(out), "8443") {
 		t.Fatalf("proxer endpoint port must not leak into the dokodemo destination:\n%s", out)
@@ -260,18 +260,18 @@ func TestRenderClientConfigEndpointWithPort(t *testing.T) {
 	}
 }
 
-func TestRenderProxerConfig(t *testing.T) {
-	out, err := New(testCfg()).RenderProxerConfig(testHost(validParams))
+func TestRenderClientConfig(t *testing.T) {
+	out, err := New(testCfg()).RenderClientConfig(testHost(validParams))
 	if err != nil {
-		t.Fatalf("RenderProxerConfig: %v", err)
+		t.Fatalf("RenderClientConfig: %v", err)
 	}
 	s := string(out)
 	if strings.HasPrefix(strings.TrimSpace(s), "{") {
-		t.Fatalf("proxer config is a plain-text note, not json:\n%s", s)
+		t.Fatalf("client config is a plain-text note, not json:\n%s", s)
 	}
 	for _, want := range []string{"Nothing to run on this side", "acme", "198.51.100.7"} {
 		if !strings.Contains(s, want) {
-			t.Fatalf("proxer note missing %q:\n%s", want, s)
+			t.Fatalf("client note missing %q:\n%s", want, s)
 		}
 	}
 }
@@ -334,11 +334,11 @@ func TestRenderersRejectBadParams(t *testing.T) {
 	if _, err := x.RenderServerConfig(h); err == nil {
 		t.Fatal("RenderServerConfig must reject params without uuid/proxer_endpoint")
 	}
-	if _, err := x.RenderClientConfig(h, nil); err == nil {
-		t.Fatal("RenderClientConfig must reject params without uuid/proxer_endpoint")
+	if _, err := x.RenderConsumerConfig(h, nil); err == nil {
+		t.Fatal("RenderConsumerConfig must reject params without uuid/proxer_endpoint")
 	}
-	if _, err := x.RenderProxerConfig(h); err == nil {
-		t.Fatal("RenderProxerConfig must reject params without uuid/proxer_endpoint")
+	if _, err := x.RenderClientConfig(h); err == nil {
+		t.Fatal("RenderConsumerConfig must reject params without uuid/proxer_endpoint")
 	}
 }
 
@@ -446,10 +446,10 @@ func TestRenderServerConfigTLSFallback(t *testing.T) {
 	}
 }
 
-func TestRenderClientConfigNginxMode(t *testing.T) {
+func TestRenderConsumerConfigNginxMode(t *testing.T) {
 	x := New(testCfg())
 	h := testHost(`{"sni":"git.example.com","uuid":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","proxer_endpoint":"198.51.100.7","mode":"nginx","ws_path":"/api/v1/events","public_port":8443}`)
-	out, err := x.RenderClientConfig(h, []store.Forward{{
+	out, err := x.RenderConsumerConfig(h, []store.Forward{{
 		ID:         uuid.New(),
 		HostID:     h.ID,
 		PublicPort: 15490,
@@ -457,7 +457,7 @@ func TestRenderClientConfigNginxMode(t *testing.T) {
 		Proto:      "tcp",
 	}})
 	if err != nil {
-		t.Fatalf("RenderClientConfig: %v", err)
+		t.Fatalf("RenderConsumerConfig: %v", err)
 	}
 	s := string(out)
 	for _, want := range []string{
@@ -475,11 +475,11 @@ func TestRenderClientConfigNginxMode(t *testing.T) {
 	}
 }
 
-func TestRenderClientConfigTLSModeUnchanged(t *testing.T) {
+func TestRenderConsumerConfigTLSModeUnchanged(t *testing.T) {
 	x := New(testCfg())
-	out, err := x.RenderClientConfig(testHost(validParams), nil)
+	out, err := x.RenderConsumerConfig(testHost(validParams), nil)
 	if err != nil {
-		t.Fatalf("RenderClientConfig: %v", err)
+		t.Fatalf("RenderConsumerConfig: %v", err)
 	}
 	s := string(out)
 	for _, want := range []string{

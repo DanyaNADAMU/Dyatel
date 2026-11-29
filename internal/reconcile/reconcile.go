@@ -336,7 +336,7 @@ func (r *Reconciler) pass(ctx context.Context) {
 			_, _ = r.cmd(ctx, "ip", "-6", "route", "replace",
 				strings.TrimSuffix(*h.ConsumerTunnelIPv6, "/128")+"/128", "dev", ifname)
 		}
-		st.Endpoints["proxer"] = Endpoint{PublicKey: h.WGPublicKey}
+		st.Endpoints["client"] = Endpoint{PublicKey: h.WGPublicKey}
 		if h.ConsumerWGPublicKey != nil {
 			st.Endpoints["consumer"] = Endpoint{PublicKey: *h.ConsumerWGPublicKey}
 		}

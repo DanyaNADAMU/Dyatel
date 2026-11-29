@@ -16,10 +16,13 @@ import (
 const PrivateKeyPlaceholder = "{{PRIVATE_KEY}}"
 
 // WG renders wireguard / amneziawg configs.
-// Topology per host (RFC §4a): one berg-side wg interface per host
+// Topology per host (RFC §4a): one proxer-side wg interface per host
 // (kernel ifname limit 15), ListenPort = host's pool port; two peers —
-// proxer and consumer — both dialing in with BYOK keys; berg routes
-// between them and NATs public ports to the proxer's tunnel IP.
+// client and consumer — both dialing in with BYOK keys; the proxer routes
+// between them and NATs public ports to the client's tunnel IP.
+//
+// Roles (AGENTS.md): the Client is the NAT-behind machine the traffic is
+// proxied to; the Consumer is an optional invited peer dialing the tunnel.
 type WG struct {
 	cfg *config.Config
 }
@@ -43,22 +46,23 @@ func InterfaceName(h store.Host) string {
 	return prefix + n
 }
 
-// RenderProxerConfig renders the owner-side wg-quick config.
-func (w *WG) RenderProxerConfig(h store.Host) ([]byte, error) {
-	return w.render(h, hostTpl)
+// RenderClientConfig renders the client-side wg-quick config: the machine
+// behind NAT that the proxer forwards public ports to.
+func (w *WG) RenderClientConfig(h store.Host) ([]byte, error) {
+	return w.render(h, clientTpl)
 }
 
-// RenderClientConfig renders the consumer-side wg-quick config.
+// RenderConsumerConfig renders the consumer-side wg-quick config.
 // Requires the consumer to have registered their BYOK public key
 // (POST /hosts/{id}/consumer-key) so their tunnel IPs are allocated.
-func (w *WG) RenderClientConfig(h store.Host) ([]byte, error) {
+func (w *WG) RenderConsumerConfig(h store.Host) ([]byte, error) {
 	if h.ConsumerWGPublicKey == nil || *h.ConsumerWGPublicKey == "" {
 		return nil, fmt.Errorf("consumer key not registered")
 	}
 	if h.ConsumerTunnelIPv4 == nil || h.ConsumerTunnelIPv6 == nil {
 		return nil, fmt.Errorf("consumer tunnel IPs not allocated")
 	}
-	return w.render(h, clientTpl)
+	return w.render(h, consumerTpl)
 }
 
 func (w *WG) render(h store.Host, tpl *template.Template) ([]byte, error) {
@@ -103,7 +107,7 @@ func (w *WG) render(h store.Host, tpl *template.Template) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-const hostTplStr = `[Interface]
+const clientTplStr = `[Interface]
 Address = {{.Host.TunnelIPv4}}, {{.Host.TunnelIPv6}}
 PrivateKey = {{.PrivateKey}}
 {{- if .IsAWG }}
@@ -113,7 +117,7 @@ MTU = {{.MTU}}
 {{.AWG}}
 {{- end }}
 
-# berg (core) — dial in; this side never listens
+# proxer (public gateway) — dial in; this side never listens
 [Peer]
 PublicKey = {{.Host.GWPublicKey}}
 PresharedKey = {{.Host.WGPreSharedKey}}
@@ -122,7 +126,7 @@ AllowedIPs = {{.ListenIP}}/32, {{.GWIPv6}}/128
 PersistentKeepalive = {{.Keepalive}}
 `
 
-const clientTplStr = `[Interface]
+const consumerTplStr = `[Interface]
 Address = {{.Host.ConsumerTunnelIPv4}}, {{.Host.ConsumerTunnelIPv6}}
 PrivateKey = {{.PrivateKey}}
 {{- if .IsAWG }}
@@ -132,7 +136,7 @@ MTU = {{.MTU}}
 {{.AWG}}
 {{- end }}
 
-# proxer host {{.Host.Name}} (routed via berg)
+# client host {{.Host.Name}} (routed via the proxer)
 [Peer]
 PublicKey = {{.Host.GWPublicKey}}
 PresharedKey = {{.Host.WGPreSharedKey}}
@@ -142,11 +146,11 @@ PersistentKeepalive = {{.Keepalive}}
 `
 
 var (
-	hostTpl   = template.Must(template.New("host").Parse(hostTplStr))
-	clientTpl = template.Must(template.New("client").Parse(clientTplStr))
+	clientTpl   = template.Must(template.New("client").Parse(clientTplStr))
+	consumerTpl = template.Must(template.New("consumer").Parse(consumerTplStr))
 )
 
-// RenderGWConfig renders the berg-side config for one host.
+// RenderGWConfig renders the proxer-side config for one host.
 func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 	if h.State != "active" {
 		return nil, nil // suspended hosts: interface absent (reconcile removes)
@@ -159,7 +163,7 @@ func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 	b.WriteString(fmt.Sprintf("PrivateKey = %s\n", h.GWPrivateKey))
 	if h.Transport == "amneziawg" {
 		b.WriteString(fmt.Sprintf("MTU = %d\n", w.cfg.AWGMTU))
-		// same obfuscation as the peers: berg must junk-pad identically
+		// same obfuscation as the peers: the proxer must junk-pad identically
 		p, err := ParseAWGParams(h.Params)
 		if err != nil {
 			return nil, err
@@ -167,8 +171,8 @@ func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 		b.WriteString(p.Render())
 	}
 	b.WriteString("Table = off\n")
-	b.WriteString(fmt.Sprintf("# proxer %s (%s)\n", h.Name, h.Transport))
-	// The proxer peer exists only when its BYOK key is registered; a
+	b.WriteString(fmt.Sprintf("# client %s (%s)\n", h.Name, h.Transport))
+	// The client peer exists only when its BYOK key is registered; a
 	// consumer-only host renders a valid peerless config until then.
 	if h.WGPublicKey != "" {
 		b.WriteString(fmt.Sprintf("[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s, %s\n\n",

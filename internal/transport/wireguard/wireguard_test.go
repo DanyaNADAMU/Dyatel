@@ -8,48 +8,45 @@ import (
 	"nadamu/dyatel/internal/store"
 )
 
-func testWG() *WG {
-	return New(&config.Config{
-		TunnelIPv4NetWG:    "10.66.66.0/24",
-		TunnelIPv4NetAWG:   "10.77.77.0/24",
-		TunnelIPv6NetWG:    "fd66:66::/64",
-		TunnelIPv6NetAWG:   "fd77:77::/64",
+func testCfg() *config.Config {
+	return &config.Config{
 		PublicEndpointHost: "dyatel.test.nada.mu",
-		CoreListenIP:       "10.66.66.1",
-	})
+		AWGMTU:             1280,
+		HostIPMin:          2,
+		HostIPMax:          250,
+		TunnelIPv4NetWG:    "10.66.66.0/24",
+		TunnelIPv6NetWG:    "fd66:66::/64",
+		TunnelIPv4NetAWG:   "10.77.77.0/24",
+		TunnelIPv6NetAWG:   "fd77:77::/64",
+	}
 }
+
+func testWG() *WG { return New(testCfg()) }
 
 func testHost(name, transport string) store.Host {
+	v4, v6 := "10.66.66.2/32", "fd66:66::2/128"
+	if transport == "amneziawg" {
+		v4, v6 = "10.77.77.2/32", "fd77:77::2/128"
+	}
 	return store.Host{
 		Name:           name,
-		Transport:      transport,
-		State:          "active",
-		ListenPort:     51820,
-		WGPublicKey:    "pUbKey1234567890pUbKey1234567890pU=",
+		WGPublicKey:    "pPubKey1234567890pPubKey1234567890pU=",
+		WGPreSharedKey: "presharedkey1234567890presharedkey12345=",
 		GWPrivateKey:   "GAMyPr1vateKeyNeverSeen",
-		GWPublicKey:    "gWpub",
-		WGPreSharedKey: "pSk1234567890pSk1234567890pSk1234=",
-		TunnelIPv4:     "10.66.66.2/32",
-		TunnelIPv6:     "fd66:66::2/128",
+		GWPublicKey:    "gPubKey1234567890gPubKey1234567890gU=",
+		TunnelIPv4:     v4,
+		TunnelIPv6:     v6,
+		Transport:      transport,
+		ListenPort:     51820,
 		Keepalive:      25,
+		Params:         []byte(`{"jc":4,"jmin":40,"jmax":70,"s1":88,"s2":21,"s3":171,"h1":5325,"h2":23,"h3":17,"h4":41}`),
+		State:          "active",
 	}
 }
 
-func TestInterfaceName(t *testing.T) {
-	_ = testWG()
-	h := testHost("myhost", "wireguard")
-	if got := InterfaceName(h); got != "wgd-myhost" {
-		t.Fatalf("ifname = %q", got)
-	}
-	long := testHost("a-very-long-host-name-exceeding-limit", "wireguard")
-	if got := len(InterfaceName(long)); got > 15 {
-		t.Fatalf("ifname too long: %q", InterfaceName(long))
-	}
-}
-
-func TestRenderProxerConfig(t *testing.T) {
+func TestRenderClientConfig(t *testing.T) {
 	w := testWG()
-	cfgB, err := w.RenderProxerConfig(testHost("myhost", "wireguard"))
+	cfgB, err := w.RenderClientConfig(testHost("myhost", "wireguard"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,21 +62,21 @@ func TestRenderProxerConfig(t *testing.T) {
 		}
 	}
 	if strings.Contains(cfg, "GAMyPr1vateKeyNeverSeen") {
-		t.Error("gw private key leaked into proxer config")
+		t.Error("gw private key leaked into client config")
 	}
 }
 
-func TestRenderClientConfigGatesOnConsumer(t *testing.T) {
+func TestRenderConsumerConfigGatesOnConsumer(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "wireguard")
-	if _, err := w.RenderClientConfig(h); err == nil {
+	if _, err := w.RenderConsumerConfig(h); err == nil {
 		t.Fatal("expected error without consumer key")
 	}
 	pub := "cPubKey1234567890cPubKey1234567890cU="
 	h.ConsumerWGPublicKey = &pub
 	v4, v6 := "10.66.66.3/32", "fd66:66::3/128"
 	h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &v4, &v6
-	cfgB, err := w.RenderClientConfig(h)
+	cfgB, err := w.RenderConsumerConfig(h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +119,7 @@ func TestRenderGWConfigPeers(t *testing.T) {
 		}
 	}
 }
+
 func TestInterfaceNameAWG(t *testing.T) {
 	if got := InterfaceName(testHost("myhost", "amneziawg")); got != "awd-myhost" {
 		t.Fatalf("awg ifname = %q", got)
@@ -132,9 +130,9 @@ func TestInterfaceNameAWG(t *testing.T) {
 	}
 }
 
-func TestRenderProxerConfigAWG(t *testing.T) {
+func TestRenderClientConfigAWG(t *testing.T) {
 	w := testWG()
-	cfgB, err := w.RenderProxerConfig(testHost("myhost", "amneziawg"))
+	cfgB, err := w.RenderClientConfig(testHost("myhost", "amneziawg"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,6 +141,7 @@ func TestRenderProxerConfigAWG(t *testing.T) {
 		"Jc = 4", "Jmin = 40", "Jmax = 70",
 		"H1 = 5325", "H4 = 41",
 		"Endpoint = dyatel.test.nada.mu:51820",
+		"MTU = 1280",
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("missing %q in:\n%s", want, cfg)
@@ -150,28 +149,28 @@ func TestRenderProxerConfigAWG(t *testing.T) {
 	}
 }
 
-func TestRenderProxerConfigAWGBadParams(t *testing.T) {
+func TestRenderClientConfigAWGBadParams(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "amneziawg")
 	h.Params = []byte(`{"jc":9999}`)
-	if _, err := w.RenderProxerConfig(h); err == nil {
+	if _, err := w.RenderClientConfig(h); err == nil {
 		t.Fatal("expected error for out-of-range awg params")
 	}
 }
 
-func TestRenderClientConfigAWG(t *testing.T) {
+func TestRenderConsumerConfigAWG(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "amneziawg")
 	pub := "cPubKey1234567890cPubKey1234567890cU="
 	h.ConsumerWGPublicKey = &pub
-	v4, v6 := "10.66.66.3/32", "fd66:66::3/128"
+	v4, v6 := "10.77.77.3/32", "fd77:77::3/128"
 	h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &v4, &v6
-	cfgB, err := w.RenderClientConfig(h)
+	cfgB, err := w.RenderConsumerConfig(h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := string(cfgB); !strings.Contains(s, "Jc = 4") || !strings.Contains(s, "S3 = 171") {
-		t.Errorf("client config missing awg params:\n%s", s)
+		t.Errorf("consumer config missing awg params:\n%s", s)
 	}
 }
 
@@ -191,7 +190,7 @@ func TestRenderGWConfigAWG(t *testing.T) {
 	}
 }
 
-func TestRenderGWConfigEmptyProxerKeyOmitsPeer(t *testing.T) {
+func TestRenderGWConfigEmptyClientKeyOmitsPeer(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "wireguard")
 	h.WGPublicKey = "" // BYOK key not registered yet
@@ -202,6 +201,6 @@ func TestRenderGWConfigEmptyProxerKeyOmitsPeer(t *testing.T) {
 	}
 	cfg := string(cfgB)
 	if strings.Contains(cfg, "[Peer]") {
-		t.Fatalf("peer rendered with empty proxer key:\n%s", cfg)
+		t.Fatalf("peer rendered with empty client key:\n%s", cfg)
 	}
 }

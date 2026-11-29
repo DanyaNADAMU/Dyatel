@@ -57,8 +57,8 @@ func (s *Server) Router() http.Handler {
 				r.Delete("/", s.deleteHost)
 				r.Post("/consumer-key", s.registerConsumerKey)
 				r.Post("/state", s.setState)
-				r.Get("/config/proxer", s.proxerConfig)
 				r.Get("/config/client", s.clientConfig)
+				r.Get("/config/consumer", s.consumerConfig)
 				r.Get("/dns", s.listHostDNS)
 				r.Route("/forwards", func(r chi.Router) {
 					r.Post("/", s.createForward)
@@ -267,7 +267,9 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Transport == "" {
-		in.Transport = "wireguard"
+		// AmneziaWG is the default: plain WireGuard UDP is filtered on
+		// several RU routes, so the obfuscated fork is the safer default.
+		in.Transport = "amneziawg"
 	}
 	var params []byte
 	switch in.Transport {
@@ -494,7 +496,7 @@ func (s *Server) setState(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) proxerConfig(w http.ResponseWriter, r *http.Request) {
+func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
 	h, ok := s.hostFromURL(w, r)
 	if !ok {
@@ -504,10 +506,10 @@ func (s *Server) proxerConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "403", http.StatusForbidden)
 		return
 	}
-	// xray-vless ships an operator note on this side (berg dials the proxer
-	// directly), not a tunnel client config
+	// xray-vless ships an operator note on this side (the proxer dials the
+	// client directly), not a tunnel client config
 	if h.Transport == "xray-vless" {
-		cfg, err := s.xr.RenderProxerConfig(*h)
+		cfg, err := s.xr.RenderClientConfig(*h)
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -516,7 +518,7 @@ func (s *Server) proxerConfig(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(cfg)
 		return
 	}
-	cfg, err := s.wg.RenderProxerConfig(*h)
+	cfg, err := s.wg.RenderClientConfig(*h)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -525,7 +527,7 @@ func (s *Server) proxerConfig(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(cfg)
 }
 
-func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
+func (s *Server) consumerConfig(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
 	h, ok := s.hostFromURL(w, r)
 	if !ok {
@@ -535,7 +537,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "403", http.StatusForbidden)
 		return
 	}
-	// xray-vless client config needs the forwards: one dokodemo-door
+	// xray-vless consumer config needs the forwards: one dokodemo-door
 	// inbound per forward, so we cannot reuse the wg renderer
 	if h.Transport == "xray-vless" {
 		fs, err := s.st.ForwardsByHost(r.Context(), h.ID)
@@ -543,7 +545,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		cfg, err := s.xr.RenderClientConfig(*h, fs)
+		cfg, err := s.xr.RenderConsumerConfig(*h, fs)
 		if err != nil {
 			http.Error(w, "412: "+err.Error(), http.StatusPreconditionFailed)
 			return
@@ -552,7 +554,7 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(cfg)
 		return
 	}
-	cfg, err := s.wg.RenderClientConfig(*h)
+	cfg, err := s.wg.RenderConsumerConfig(*h)
 	if err != nil {
 		http.Error(w, "412: "+err.Error(), http.StatusPreconditionFailed)
 		return

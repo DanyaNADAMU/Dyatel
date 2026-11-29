@@ -11,23 +11,35 @@ when changing DB schema, `/api/v1`, addressing rules, or reconcile invariants.
 - **Global rules apply**: `~/Projects/Agent/AGENTS.md` is the user-global ruleset
   (auth delegation, break-glass admin, core → CLI → GUI order, secrets policy).
   When in doubt, it wins over local convenience.
-- **No user private keys in the core** (BYOK): owners and consumers generate
+- **No user private keys in the core** (BYOK): clients and consumers generate
   keypairs locally and submit public keys only. The core generates only the PSK
-  and its own berg-side keypair.
+  and its own proxer-side keypair.
 - **No local user store**: authentication is Authentik (OIDC) + PATs issued by
   the core on top of it; exactly one break-glass admin (`authentik_sub = null`).
 - **We do not own Postgres**: the core runs against an existing PG instance; it
   never provisions or manages the database server itself.
-- **Roles are for humans**: `проксер` = host owner, `клиент` = host consumer;
-  the same person can be both. The core never separates them into different
-  subsystems.
+- **Roles are for humans** — and the names are fixed:
+  - **Server (`сервер`)** — the control-plane host: runs PostgreSQL (`dyatel`)
+    and the web panel (Authentik lives beside it).
+  - **Proxer (`проксер`)** — the node with a public address that runs
+    `dyatel-core`, terminates the tunnels, owns UFW/NAT and the Cloudflare
+    records, and forwards public ports into a tunnel.
+  - **Client (`клиент`)** — the NAT-behind machine the traffic is proxied *to*;
+    it owns the host row and publishes forwards.
+  - **Consumer (`потребитель`)** — the optional invited second user that dials
+    into the same tunnel privately with their own BYOK key.
+  - One physical machine may hold several roles (production `glacier` is both
+    Server and Proxer); the core never invents separate subsystems for them.
+- **AmneziaWG is the default transport**, plain WireGuard is first-class
+  (`--transport wireguard`). The API/CLI/panel fall back to `amneziawg` when a
+  transport is omitted, because plain WG UDP is filtered on several RU routes.
 - **No backward compatibility**: break the API freely inside a milestone, bump
   semver, document in `CHANGELOG.md`.
 
 ## Module Boundaries
 
-1. `cmd/dyateld` — core daemon (API `/api/v1` on 127.0.0.1:8100 only, reconcile
-   loop every 15s, embedded migrations).
+1. `cmd/dyatel-core` — core daemon (API `/api/v1` on 127.0.0.1:8100 only,
+   reconcile loop every 15s, embedded migrations).
 2. `internal/*` — storage, auth (Basic fallback / Bearer OIDC / PAT
    `dyatel_*` / trusted `X-Dyatel-Sub`), reconcile (wg syncconf, per-iface nat
    chains, ufw want-map sync, orphan pruning), DNS.
@@ -46,6 +58,10 @@ The core never imports interface code; interfaces never bypass the API.
   user's explicit say-so.
 - Testbed-first: everything lands on `test` (Berg) and reaches `changed=0`
   idempotency before merge; production deploys only via signed tags + CHANGELOG.
+- Verification contours: staging is `test` (Server+Proxer) ← `tiny` and
+  `berg`; production is `glacier` (Server+Proxer) ← `tiny`, then the real
+  client `agent@Danya` (personal laptop behind home NAT, reached through the
+  `agent-gate` reverse SSH from `berg:2222`, see `Infra/inventory/workstations`).
 - Secrets only via `Infra` vault (`CHANGE_ME_*` placeholders here); never in
   this repo. UFW, not raw iptables. systemd units, not cron.
 

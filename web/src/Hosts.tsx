@@ -5,8 +5,8 @@ import { useI18n } from "./i18n";
 import type { DNSRecord, Host, Me } from "./types";
 
 // The host list is the whole panel: one card per host with its role badge
-// (proxer = owner, client = consumer), forwards + DNS table, and the rendered
-// configs. RFC §4: no fan-out, exactly one owner and one consumer.
+// (client = owner, consumer = invited peer), forwards + DNS table, and the
+// rendered configs. RFC §4: no fan-out, exactly one owner and one consumer.
 export default function Hosts({ me }: { me: Me }) {
   const { t } = useI18n();
   const hosts = useQuery({ queryKey: ["hosts"], queryFn: api.hosts });
@@ -35,21 +35,21 @@ export default function Hosts({ me }: { me: Me }) {
   );
 }
 
-function role(me: Me, h: Host): "proxer" | "client" | "admin" {
-  if (h.owner_id === me.id) return "proxer";
-  if (h.consumer_id === me.id) return "client";
+function role(me: Me, h: Host): "client" | "consumer" | "admin" {
+  if (h.owner_id === me.id) return "client";
+  if (h.consumer_id === me.id) return "consumer";
   return "admin";
 }
 
-function Badge({ r }: { r: "proxer" | "client" | "admin" }) {
+function Badge({ r }: { r: "client" | "consumer" | "admin" }) {
   const { t } = useI18n();
   const cls =
-    r === "proxer"
+    r === "client"
       ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-      : r === "client"
+      : r === "consumer"
         ? "bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200"
         : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
-  const text = r === "proxer" ? t.roleProxer : r === "client" ? t.roleClient : t.roleAdmin;
+  const text = r === "client" ? t.roleClient : r === "consumer" ? t.roleConsumer : t.roleAdmin;
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${cls}`}>{text}</span>;
 }
 
@@ -61,11 +61,11 @@ function stateDot(state: string) {
 function HostCard({ host, me }: { host: Host; me: Me }) {
   const { t } = useI18n();
   const qc = useQueryClient();
-  const [showProxer, setShowProxer] = useState(false);
   const [showClient, setShowClient] = useState(false);
+  const [showConsumer, setShowConsumer] = useState(false);
   const [editing, setEditing] = useState(false);
   const r = role(me, host);
-  const canManage = r !== "client";
+  const canManage = r !== "consumer";
   const invalidate = () => qc.invalidateQueries({ queryKey: ["hosts"] });
 
   const del = useMutation({
@@ -128,7 +128,7 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
 
       <Forwards hostId={host.id} canCreate={canManage} />
 
-      {(r === "client" || r === "admin") && !host.consumer_wg_public_key && (
+      {(r === "consumer" || r === "admin") && !host.consumer_wg_public_key && (
         <ConsumerKeyForm host={host} />
       )}
 
@@ -136,27 +136,20 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
         {canManage && (
           <button
             className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            onClick={() => setShowProxer((v) => !v)}
-          >
-            {showProxer ? t.hideProxerCfg : t.showProxerCfg}
-          </button>
-        )}
-        {(r === "client" || canManage) && (
-          <button
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
             onClick={() => setShowClient((v) => !v)}
           >
             {showClient ? t.hideClientCfg : t.showClientCfg}
           </button>
         )}
+        {(r === "consumer" || canManage) && (
+          <button
+            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            onClick={() => setShowConsumer((v) => !v)}
+          >
+            {showConsumer ? t.hideConsumerCfg : t.showConsumerCfg}
+          </button>
+        )}
       </div>
-      {showProxer && (
-        <ConfigBlock
-          cacheKey={["config", "proxer", host.id]}
-          load={() => api.proxerConfig(host.id)}
-          label={t.roleProxer}
-        />
-      )}
       {showClient && (
         <ConfigBlock
           cacheKey={["config", "client", host.id]}
@@ -164,8 +157,15 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
           label={t.roleClient}
         />
       )}
-      {r === "proxer" && <Onboarding host={host} side="proxer" />}
+      {showConsumer && (
+        <ConfigBlock
+          cacheKey={["config", "consumer", host.id]}
+          load={() => api.consumerConfig(host.id)}
+          label={t.roleConsumer}
+        />
+      )}
       {r === "client" && <Onboarding host={host} side="client" />}
+      {r === "consumer" && <Onboarding host={host} side="consumer" />}
       {(del.isError || setState.isError) && (
         <p className="text-xs text-red-600">{String((del.error ?? setState.error)?.message)}</p>
       )}
@@ -743,7 +743,7 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
 }
 
 // Onboarding: spell out the exact transport commands (wg / awg) for either side.
-function Onboarding({ host, side }: { host: Host; side: "proxer" | "client" }) {
+function Onboarding({ host, side }: { host: Host; side: "client" | "consumer" }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (text: string, tag: string) => {
@@ -754,30 +754,30 @@ function Onboarding({ host, side }: { host: Host; side: "proxer" | "client" }) {
   const tool = host.transport === "amneziawg" ? "awg" : "wg";
   const quick = host.transport === "amneziawg" ? "awg-quick" : "wg-quick";
   const cfgDir = host.transport === "amneziawg" ? "/etc/amnezia/amneziawg" : "/etc/wireguard";
-  const keyFile = side === "proxer" ? "/etc/dyatel-private.key" : "/etc/dyatel-client.key";
-  const confName = side === "proxer" ? host.name : `${host.name}-client`;
+  const keyFile = side === "client" ? "/etc/dyatel-client.key" : "/etc/dyatel-consumer.key";
+  const confName = side === "client" ? host.name : `${host.name}-consumer`;
   const lines = [
     `# 1. generate your keypair locally (private key never leaves this machine)`,
     `${tool} genkey | tee ${keyFile} | ${tool} pubkey`,
-    ...(side === "client"
+    ...(side === "consumer"
       ? [
           `# 2. register your public key`,
           `dyatelctl --api https://${location.host} hosts register-consumer-key ${host.id} --wg-pubkey "$(cat ${keyFile}.pub)"`,
         ]
       : []),
-    `# ${side === "client" ? "3" : "2"}. fetch the rendered config and fill in the private key`,
+    `# ${side === "consumer" ? "3" : "2"}. fetch the rendered config and fill in the private key`,
     `dyatelctl --api https://${location.host} hosts config ${host.id} ${side} --out ${cfgDir}/${confName}.conf`,
     `sed -i "s|{{PRIVATE_KEY}}|$(cat ${keyFile})|" ${cfgDir}/${confName}.conf`,
-    `# ${side === "client" ? "4" : "3"}. bring the tunnel up`,
+    `# ${side === "consumer" ? "4" : "3"}. bring the tunnel up`,
     `${quick} up ${confName}`,
-    `# ${side === "client" ? "5" : "4"}. allow the gateway replies on your firewall (RFC §6 contract)`,
-    `ufw allow in proto udp from <gateway-ip> to any port ${host.listen_port}`,
+    `# ${side === "consumer" ? "5" : "4"}. allow the proxer replies on your firewall (RFC §6 contract)`,
+    `ufw allow in proto udp from <proxer-ip> to any port ${host.listen_port}`,
   ].join("\n");
 
   return (
     <details className="text-sm">
       <summary className="cursor-pointer select-none opacity-70 hover:opacity-100">
-        {side === "proxer" ? t.bringUpTitle : t.clientBringUpTitle}
+        {side === "client" ? t.bringUpTitle : t.consumerBringUpTitle}
       </summary>
       <div className="mt-2 space-y-2">
         <div className="relative">

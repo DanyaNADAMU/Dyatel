@@ -117,10 +117,12 @@ dyatel_gateway_game_port: 25565
 
 ## 🎛️ Control Plane (v2)
 
-The declarative path: one `dyatel-core` daemon per node reconciles the
+The declarative path: one `dyatel-core` daemon per proxer reconciles the
 whole topology from Postgres — peers, firewall rules, NAT and rendered
 configs — while the CLI and the web panel stay thin API clients
-([RFC](docs/RFC-core.md)).
+([RFC](docs/RFC-core.md)). Roles: **server** (Postgres + panel), **proxer**
+(public gateway), **client** (the NAT-behind machine being published) and an
+optional **consumer** (invited private access).
 
 ```bash
 # CLI: personal access token from the panel, no admin password in scripts
