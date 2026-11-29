@@ -189,6 +189,28 @@ Your config's `AllowedIPs` is the client's tunnel address only, so normal
 internet traffic keeps using your own uplink — the tunnel is a private path
 to that one machine.
 
+### 2a. Rootless consumer: `dyatelctl up --side consumer`
+
+On a machine where `wg-quick` needs a root you do not have, `up` runs the
+consumer side in user space — and it is a **mirror image** of the client side:
+
+```bash
+wg genkey > ~/.config/dyatel-consumer.key && chmod 600 ~/.config/dyatel-consumer.key
+dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < ~/.config/dyatel-consumer.key)"
+dyatelctl up <host-id> --side consumer --key ~/.config/dyatel-consumer.key
+```
+
+A client *serves* the forwarded ports: the proxer DNATs public traffic into
+the tunnel and the client answers on its tunnel address. A consumer cannot do
+that — nothing DNATs into it, and the only route its config carries is the
+client's address. So `--side consumer` does the opposite: it listens on the
+forwarded ports **on the consumer's own machine** and dials them across the
+tunnel to the client. With the game server on `127.0.0.1:25565` on the
+client's side, `nc localhost 25565` on the consumer's machine reaches it.
+
+The bridge is TCP only; a UDP forward is skipped with a line in the log. Just
+like the client path, it pulls the forward list every `--poll` tick, keeps the
+last known set when the API is unreachable, and needs no firewall edits.
 ---
 
 ## 3. Troubleshooting

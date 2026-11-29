@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.1] - 2026-11-29
+
+### Fixed
+- **Consumers served nothing with `dyatelctl up`**: the command always pulled
+  the *client* config and always served forwards from the local target host,
+  which is the mirror image of the consumer's topology. `--side consumer` now
+  fetches the consumer config and bridges the forwarded ports on the
+  consumer's own machine across the tunnel to the client
+  (`tunnel.Runner.BridgeLocal`, TCP only; an idle or closed bridge never
+  outlives its tunnel). The client path is unchanged and remains the default.
+
+### Changed
+- **README (EN/RU) leads with the declarative v2 path**: control plane → panel
+  → `dyatelctl up` → forwards, with the pre-v2 `scripts/install.sh` demoted to
+  a documented legacy option instead of being the first instruction.
+- **The transport table no longer advertises Xray VLESS as a working host
+  transport**: the proxer-side renderer and `dyatelctl gen xray` exist, but
+  `hosts create`, `dyatelctl up` and the panel do not offer it — the roadmap
+  row says so now.
+- **`docs/RFC-core.md` moved from `draft (phase 0)` to `implemented`**, with
+  phases 2 and 3 marked done, the `--side` semantics documented and the
+  xray-vless entry rewritten to describe what is actually reachable.
+
 ## [v2.7.0] - 2026-11-29
 
 ### Added

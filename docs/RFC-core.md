@@ -1,7 +1,8 @@
 # RFC: Dyatel Core — declarative L4 game proxy control plane
 
-- Status: **draft** (phase 0)
+- Status: **implemented** (phases 1, 1b, 2 and 3 shipped; see §10)
 - Target release: v2.0.0
+- Last reviewed against: v2.7.1
 - Authors: Danya, agent
 - Supersedes: none (adds a control plane on top of the v1 Ansible-only deploy)
 
@@ -406,6 +407,16 @@ them stock WireGuard. Forwards are bridged from the tunnel address to
 a control-plane outage keeps the tunnel and the last forward set running
 (degraded data plane).
 
+`--side` picks which end of the host the process is, because the two ends are
+mirror images. A **client** serves the published forwards from a local
+service: the proxer DNATs into the tunnel and the client answers on its tunnel
+address. A **consumer** has nothing DNATed into it and its config routes only
+the client, so `--side consumer` instead binds the forwarded ports on the
+consumer's own machine and dials them across the tunnel to the client
+(`tunnel.Runner.BridgeLocal`, TCP only — UDP has no bridge). Consumers pull
+their side via `GET /hosts/{id}/config/consumer`, which needs the registered
+BYOK key (§3.4b).
+
 Rendered `Endpoint` values use the proxer's explicit public IPv4
 (`DYATEL_PUBLIC_IPV4`) and only fall back to `DYATEL_PUBLIC_ENDPOINT`: local
 fake-IP DNS proxies and AAAA-first resolvers must not hijack the tunnel's UDP
@@ -573,9 +584,9 @@ that core answered `/status` after deploy.
 | 0 (this doc) | RFC merged | user says ok |
 | 1 core (wg) | `cmd/dyatel-core`, migrations, reconcile, `/api/v1`, WG transport | **done**: the proxer reconciles host `gsix-tunnel`; the client LXC `gsix` handshakes and pings `10.66.66.1` + `fd66:66::1` end-to-end |
 | 1b core (awg) | AWG transport plugin | same, via AWG client |
-| 2 CLI | `dyatelctl login/expose/status`, PAT auth | full cycle from terminal, zero curl |
-| 3 web | React+Vite+TS panel (shadcn/ui, tanstack-query) + Authentik OIDC | the "panel" the user asked for originally |
-| later | `xray-vless` transport | host connects via VLESS |
+| 2 CLI | `dyatelctl` over the API: PAT auth, hosts/forwards/DNS/tokens, `up` | **done**: the whole cycle from a terminal, no curl |
+| 3 web | React+Vite+TS panel + Authentik OIDC | **done**: hosts, forwards, configs, PATs, audit feed, EN/RU |
+| later | `xray-vless` transport | proxer-side render and `dyatelctl gen xray` exist, but the transport is **not selectable**: `POST /hosts` accepts `xray-vless` while `dyatelctl hosts create`, `dyatelctl up` and the panel do not offer it, so no supported path creates such a host |
 
 Deployment topology: **one binary, two core daemons, one shared
 Postgres**. Staging/production split is by node column, not by host:
