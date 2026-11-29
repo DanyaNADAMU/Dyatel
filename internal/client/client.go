@@ -412,7 +412,8 @@ func (c *Client) DeleteForward(hostID, forwardID string) error {
 // DNSRecord is an optional hostname bound to one forward.
 type DNSRecord struct {
 	ID           string `json:"id"`
-	ForwardID    string `json:"forward_id"`
+	ForwardID    string `json:"forward_id,omitempty"`
+	HostID       string `json:"host_id,omitempty"`
 	Name         string `json:"name"`
 	CloudflareID string `json:"cloudflare_id,omitempty"`
 	CreatedAt    string `json:"created_at"`

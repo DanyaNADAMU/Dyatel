@@ -41,7 +41,9 @@ export interface Forward {
 
 export interface DNSRecord {
   id: string;
-  forward_id: string;
+  // Exactly one owner: the host (all of its ports) or a single forward.
+  forward_id?: string | null;
+  host_id?: string | null;
   name: string;
   cloudflare_id?: string | null;
   created_at: string;

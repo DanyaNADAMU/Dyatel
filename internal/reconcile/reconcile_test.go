@@ -490,7 +490,7 @@ func TestReconcileDNS(t *testing.T) {
 	r.dnsDB = &fakeDNSStore{
 		recs: []store.DNSRecord{{
 			ID:        recID,
-			ForwardID: fwdID,
+			ForwardID: &fwdID,
 			Name:      "mc1.test.nada.mu",
 		}},
 	}
@@ -517,9 +517,10 @@ func TestReconcileDNSRequiresExplicitPublicIP(t *testing.T) {
 	cfg.PublicIPv6 = ""
 
 	r := New(cfg, nil)
+	fwd := uuid.New()
 	r.dnsDB = &fakeDNSStore{recs: []store.DNSRecord{{
 		ID:        uuid.New(),
-		ForwardID: uuid.New(),
+		ForwardID: &fwd,
 		Name:      "mc1.test.nada.mu",
 	}}}
 

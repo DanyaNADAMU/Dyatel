@@ -79,6 +79,13 @@ export const api = {
   deleteForward: (hostId: string, fid: string) =>
     req<void>(`/hosts/${hostId}/forwards/${fid}`, { method: "DELETE" }),
   hostDNS: (hostId: string) => req<DNSRecord[]>(`/hosts/${hostId}/dns`),
+  setHostDNS: (hostId: string, name: string) =>
+    req<DNSRecord>(`/hosts/${hostId}/dns`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteHostDNS: (hostId: string) =>
+    req<void>(`/hosts/${hostId}/dns`, { method: "DELETE" }),
   setForwardDNS: (forwardId: string, name: string) =>
     req<DNSRecord>(`/forwards/${forwardId}/dns`, {
       method: "POST",

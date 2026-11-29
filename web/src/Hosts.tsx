@@ -271,14 +271,68 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
     mutationFn: (fid: string) => api.deleteForwardDNS(fid),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["host-dns", hostId] }),
   });
+  const setHostDNS = useMutation({
+    mutationFn: (name: string) => api.setHostDNS(hostId, name),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["host-dns", hostId] }),
+  });
+  const delHostDNS = useMutation({
+    mutationFn: () => api.deleteHostDNS(hostId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["host-dns", hostId] }),
+  });
+  const [hostName, setHostName] = useState("");
 
+  // Two scopes share one list: the host's own name (every port) and the
+  // per-forward names. The host record is what makes gsix.nada.mu:25502 and
+  // gsix.nada.mu:19134 the same machine.
   const dnsByFwd = new Map<string, DNSRecord>();
+  let hostDNS: DNSRecord | undefined;
   for (const d of dnsQ.data ?? []) {
-    dnsByFwd.set(d.forward_id, d);
+    if (d.forward_id) dnsByFwd.set(d.forward_id, d);
+    else hostDNS = d;
   }
 
   return (
     <div className="space-y-2">
+      {canCreate && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-800/40">
+          <span className="opacity-70">{t.hostDNSTitle}</span>
+          {hostDNS ? (
+            <>
+              <code className="font-mono">{hostDNS.name}</code>
+              <button
+                type="button"
+                className="ml-auto opacity-60 hover:opacity-100"
+                title={t.dnsRemove}
+                onClick={() => delHostDNS.mutate()}
+              >
+                ✕
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                className="rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono dark:border-zinc-700"
+                placeholder={t.dnsNamePlaceholder}
+                value={hostName}
+                onChange={(e) => setHostName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="rounded bg-zinc-900 px-2 py-1 text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                disabled={!hostName.trim() || setHostDNS.isPending}
+                onClick={() => setHostDNS.mutate(hostName.trim())}
+              >
+                {t.save}
+              </button>
+            </>
+          )}
+          {(setHostDNS.isError || delHostDNS.isError) && (
+            <span className="text-red-600">
+              {String((setHostDNS.error ?? delHostDNS.error)?.message)}
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{t.forwardsTitle}</h3>
         {canCreate && <ForwardForm hostId={hostId} />}
