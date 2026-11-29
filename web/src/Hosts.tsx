@@ -555,6 +555,7 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
         </select>
 
         <div className="space-y-1">
+          <p className="text-xs opacity-70">{t.consumerOptional}</p>
           <input
             className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
             placeholder={t.searchUsers}
@@ -633,7 +634,7 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
           <button
             type="submit"
             className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 font-medium disabled:opacity-50"
-            disabled={!name || !consumer}
+            disabled={!name}
           >
             {t.create}
           </button>
@@ -648,7 +649,8 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
   const qc = useQueryClient();
   const [endpoint, setEndpoint] = useState(host.endpoint ?? "");
   const [keepalive, setKeepalive] = useState(String(host.keepalive));
-  const [consumer, setConsumer] = useState(host.consumer_id);
+  const invited = host.consumer_id !== host.owner_id;
+  const [consumer, setConsumer] = useState(invited ? host.consumer_id : "");
   const [query, setQuery] = useState("");
 
   const users = useQuery({
@@ -663,7 +665,9 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
         ...(Number(keepalive) > 0 && Number(keepalive) !== host.keepalive
           ? { keepalive: Number(keepalive) }
           : {}),
-        ...(consumer !== host.consumer_id ? { consumer_id: consumer } : {}),
+        ...(consumer !== (invited ? host.consumer_id : "")
+          ? { consumer_id: consumer }
+          : {}),
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["hosts"] });
@@ -696,6 +700,7 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
           onChange={(e) => setKeepalive(e.target.value)}
         />
         <div className="space-y-1">
+          <p className="text-xs opacity-70">{t.consumerOptional}</p>
           <input
             className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
             placeholder={t.searchUsers}
@@ -703,6 +708,18 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
             onChange={(e) => setQuery(e.target.value)}
           />
           <div className="max-h-36 overflow-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
+            {/* First row is the "no invitation" choice, so a host can go back
+                to single-owner without deleting and recreating it. */}
+            <button
+              type="button"
+              className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
+                consumer === "" ? "font-medium bg-zinc-100 dark:bg-zinc-800" : ""
+              }`}
+              onClick={() => setConsumer("")}
+            >
+              {t.noConsumer}
+              {consumer === "" && <span className="ml-2 text-xs">✓</span>}
+            </button>
             {users.data?.map((u) => (
               <button
                 key={u.id}
@@ -717,7 +734,7 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
               </button>
             ))}
           </div>
-          {consumer !== host.consumer_id && (
+          {consumer !== (invited ? host.consumer_id : "") && (
             <p className="text-xs text-amber-600">{t.consumerChangeWarn}</p>
           )}
         </div>

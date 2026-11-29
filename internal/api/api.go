@@ -305,24 +305,23 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consumer is always an invitation target: must exist and differ from owner
 	// (DB CHECK owner_id <> consumer_id). Self-hosting both roles = two records.
-	if in.ConsumerID == "" {
-		http.Error(w, "consumer_id required (invitation)", 400)
-		return
+	// Consumer is optional: an empty consumer_id means "no invited guest", and
+	// the host is registered with its owner as the consumer (migration 0005).
+	// The row keeps a real user reference, so directory joins and visibility
+	// queries stay uniform; role resolution already prefers owner.
+	consumer := id.User.ID
+	if in.ConsumerID != "" {
+		c, err := uuid.Parse(in.ConsumerID)
+		if err != nil {
+			http.Error(w, "bad consumer_id", 400)
+			return
+		}
+		if _, err := s.st.UserByID(r.Context(), c); err != nil {
+			http.Error(w, "unknown consumer", 404)
+			return
+		}
+		consumer = c
 	}
-	c, err := uuid.Parse(in.ConsumerID)
-	if err != nil {
-		http.Error(w, "bad consumer_id", 400)
-		return
-	}
-	if c == id.User.ID {
-		http.Error(w, "consumer must differ from owner (DB constraint)", 400)
-		return
-	}
-	if _, err := s.st.UserByID(r.Context(), c); err != nil {
-		http.Error(w, "unknown consumer", 404)
-		return
-	}
-	consumer := c
 	targetNode := s.cfg.Node
 	if in.Node != "" && in.Node != s.cfg.Node {
 		if !id.IsAdmin {
@@ -388,18 +387,21 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 	}
 	var consumer *uuid.UUID
 	if in.ConsumerID != nil {
-		c, err := uuid.Parse(*in.ConsumerID)
-		if err != nil {
-			http.Error(w, "bad consumer_id", 400)
-			return
-		}
-		if c == h.OwnerID {
-			http.Error(w, "consumer must differ from owner (DB constraint)", 400)
-			return
-		}
-		if _, err := s.st.UserByID(r.Context(), c); err != nil {
-			http.Error(w, "unknown consumer", 404)
-			return
+		// An empty string is the explicit "drop the invitation" form: it
+		// restores the self-consumed state rather than being rejected, which
+		// keeps PATCH symmetric with the create path.
+		c := h.OwnerID
+		if *in.ConsumerID != "" {
+			parsed, err := uuid.Parse(*in.ConsumerID)
+			if err != nil {
+				http.Error(w, "bad consumer_id", 400)
+				return
+			}
+			if _, err := s.st.UserByID(r.Context(), parsed); err != nil {
+				http.Error(w, "unknown consumer", 404)
+				return
+			}
+			c = parsed
 		}
 		consumer = &c
 	}

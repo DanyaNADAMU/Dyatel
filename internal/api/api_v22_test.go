@@ -215,15 +215,15 @@ func TestPatchHost(t *testing.T) {
 			t.Fatalf("non-owner %s patch: got %d", sub, rec.Code)
 		}
 	}
-	// Validation: out-of-range keepalive, consumer equal to the owner,
-	// unknown consumer.
+	// Validation: out-of-range keepalive, an explicit self-consumer is the
+	// "no invitation" form (200, migration 0005), unknown consumer is 404.
 	if rec := do(t, s, "PATCH", path, owner, "",
 		map[string]any{"keepalive": -1}); rec.Code != 400 {
 		t.Fatalf("negative keepalive: got %d, want 400", rec.Code)
 	}
 	if rec := do(t, s, "PATCH", path, owner, "",
-		map[string]any{"consumer_id": ids[owner]}); rec.Code != 400 {
-		t.Fatalf("consumer == owner: got %d, want 400", rec.Code)
+		map[string]any{"consumer_id": ids[owner]}); rec.Code != 200 {
+		t.Fatalf("consumer == owner must drop the invitation: got %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(t, s, "PATCH", path, owner, "",
 		map[string]any{"consumer_id": "00000000-0000-0000-0000-000000000000"}); rec.Code != 404 {

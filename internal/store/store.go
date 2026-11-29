@@ -139,7 +139,11 @@ func (s *Store) HostsByNode(ctx context.Context, node string) ([]Host, error) {
 }
 
 func (s *Store) HostsByUser(ctx context.Context, uid uuid.UUID) ([]Host, error) {
-	return scanHosts(s.Pool.Query(ctx, hostCols+` WHERE owner_id=$1 OR consumer_id=$1 ORDER BY created_at`, uid))
+	// The invited-consumer branch excludes the owner on purpose: a host whose
+	// consumer is its own owner is a single-owner setup, and it must appear
+	// once — under its owner — not twice.
+	return scanHosts(s.Pool.Query(ctx, hostCols+
+		` WHERE owner_id=$1 OR (consumer_id=$1 AND consumer_id <> owner_id) ORDER BY created_at`, uid))
 }
 
 const hostCols = `SELECT id, name, node, owner_id, consumer_id, wg_public_key, wg_preshared_key,

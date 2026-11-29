@@ -195,8 +195,15 @@ var hostsEditCmd = &cobra.Command{
 			v, _ := cmd.Flags().GetString("consumer-id")
 			consumer = &v
 		}
+		if cmd.Flags().Changed("no-consumer") {
+			if on, _ := cmd.Flags().GetBool("no-consumer"); on {
+				// The daemon reads an empty string as "restore self-consumed".
+				empty := ""
+				consumer = &empty
+			}
+		}
 		if endpoint == nil && keepalive == nil && consumer == nil {
-			return fmt.Errorf("nothing to change: pass --endpoint, --keepalive or --consumer-id")
+			return fmt.Errorf("nothing to change: pass --endpoint, --keepalive, --consumer-id or --no-consumer")
 		}
 		c, err := clientFrom(cmd)
 		if err != nil {
@@ -308,8 +315,7 @@ func init() {
 	hostsCreateCmd.Flags().String("name", "", "host name (a-z0-9-)")
 	_ = hostsCreateCmd.MarkFlagRequired("name")
 	hostsCreateCmd.Flags().String("transport", "amneziawg", "transport: amneziawg (default) or wireguard")
-	hostsCreateCmd.Flags().String("consumer-id", "", "consumer user id (uuid)")
-	_ = hostsCreateCmd.MarkFlagRequired("consumer-id")
+	hostsCreateCmd.Flags().String("consumer-id", "", "invite a consumer by user id (uuid); omit for a single-owner host")
 	hostsCreateCmd.Flags().String("wg-pubkey", "", "44-char wg public key (optional at creation)")
 	hostsCreateCmd.Flags().Int("keepalive", 0, "persistent keepalive seconds (default: daemon applies 25)")
 	hostsCreateCmd.Flags().String("params", "", "raw transport params (amneziawg junk header), valid json")
@@ -325,6 +331,7 @@ func init() {
 	hostsEditCmd.Flags().String("endpoint", "", "dial-in endpoint recorded for the host")
 	hostsEditCmd.Flags().Int("keepalive", 0, "persistent keepalive seconds")
 	hostsEditCmd.Flags().String("consumer-id", "", "invite (or replace) the consumer by user id")
+	hostsEditCmd.Flags().Bool("no-consumer", false, "drop the invitation: the host becomes single-owner again")
 
 	hostsCmd.AddCommand(hostsListCmd, hostsCreateCmd, hostsShowCmd, hostsRmCmd,
 		hostsStateCmd, hostsEditCmd, hostsRegisterKeyCmd, hostsConfigCmd)
