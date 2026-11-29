@@ -114,6 +114,53 @@ func TestOverrideEndpointRequiresHostPort(t *testing.T) {
 	}
 }
 
+// TestToUAPIPutsAllowedIPsAfterReplace guards the one ordering the wireguard-go
+// / amneziawg-go IpcSet parser is strict about: each replace_allowed_ips=true
+// clears the peer's allowed-IP list, so any allowed_ip= emitted before it is
+// silently dropped and the peer ends up with no routes at all — a tunnel that
+// handshakes but never passes traffic. Both engines share the parser, so both
+// transports are pinned here.
+func TestToUAPIPutsAllowedIPsAfterReplace(t *testing.T) {
+	for _, transport := range []string{"wireguard", "amneziawg"} {
+		t.Run(transport, func(t *testing.T) {
+			c, err := ParseWGQuick(renderClient(t, transport), "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A=")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Several allowed IPs make a truncated list detectable.
+			c.AllowedIPs = []string{"10.66.66.1/32", "fd66:66::1/128"}
+			uapi, err := c.ToUAPI()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lastReplace, allowed := -1, 0
+			for i, line := range strings.Split(uapi, "\n") {
+				switch {
+				case line == "replace_allowed_ips=true":
+					lastReplace = i
+				case strings.HasPrefix(line, "allowed_ip="):
+					allowed++
+					if lastReplace < 0 {
+						t.Errorf("allowed_ip before any replace_allowed_ips=true at line %d:\n%s", i, uapi)
+					} else if i < lastReplace {
+						t.Errorf("allowed_ip at line %d precedes replace_allowed_ips=true at line %d:\n%s", i, lastReplace, uapi)
+					}
+				}
+			}
+			if lastReplace < 0 {
+				t.Fatalf("uapi has no replace_allowed_ips=true:\n%s", uapi)
+			}
+			if allowed != len(c.AllowedIPs) {
+				t.Fatalf("uapi carries %d allowed_ip lines, want %d:\n%s", allowed, len(c.AllowedIPs), uapi)
+			}
+			// The device-level list is replaced once, not per line.
+			if n := strings.Count(uapi, "replace_allowed_ips=true"); n != 1 {
+				t.Fatalf("replace_allowed_ips=true appears %d times, want 1:\n%s", n, uapi)
+			}
+		})
+	}
+}
+
 func TestParseForward(t *testing.T) {
 	cases := map[string]Forward{"8080": {"tcp", 8080}, "8080/udp": {"udp", 8080}, "53/UDP": {"udp", 53}}
 	for in, want := range cases {
