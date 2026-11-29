@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.10.0] - 2026-11-29
+
 ### Added
 - **Host-scoped runtime tokens**: `tokens` gains `scope` (`full` | `host_read`)
   and `host_id` (migration `0007`). A `host_read` token can only `GET` its own
