@@ -6,11 +6,68 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+// deviceHTTP prefers IPv4. On dual-stack hosts an AAAA address can accept the
+// TCP connection while TLS never completes (the service is only bound on
+// IPv4), and Go's Happy Eyeballs only races connects -- once the IPv6 socket
+// connects, the handshake timeout is final. curl users never see this because
+// curl retries the next address; machines running setup should not have to
+// care which address family their provider advertises.
+var deviceHTTP = &http.Client{
+	Timeout: 45 * time.Second,
+	Transport: &http.Transport{
+		DialContext:           dialIPv4First,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+	},
+}
+
+func dialIPv4First(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ip := range ipv4First(addrs) {
+		d := net.Dialer{Timeout: 10 * time.Second}
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no addresses for %s", host)
+	}
+	return nil, lastErr
+}
+
+// ipv4First keeps the resolver order inside each family but moves every IPv4
+// address ahead of every IPv6 one.
+func ipv4First(addrs []net.IPAddr) []net.IPAddr {
+	out := make([]net.IPAddr, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IP.To4() != nil {
+			out = append(out, a)
+		}
+	}
+	for _, a := range addrs {
+		if a.IP.To4() == nil {
+			out = append(out, a)
+		}
+	}
+	return out
+}
 
 // Device authorization grant (RFC 8628) for machines without a browser.
 //
@@ -65,7 +122,12 @@ func fetchAuthInfo(ctx context.Context, api string) (authInfo, error) {
 }
 
 func discoverOIDC(ctx context.Context, issuer string) (oidcMetadata, error) {
-	body, err := getJSON(ctx, strings.TrimRight(issuer, "/")+"/.well-known/openid-configuration")
+	var body []byte
+	err := retry(ctx, 3, func() error {
+		var err error
+		body, err = getJSON(ctx, strings.TrimRight(issuer, "/")+"/.well-known/openid-configuration")
+		return err
+	})
 	if err != nil {
 		return oidcMetadata{}, fmt.Errorf("discover %s: %w", issuer, err)
 	}
@@ -84,7 +146,7 @@ func getJSON(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := deviceHTTP.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +164,11 @@ func getJSON(ctx context.Context, url string) ([]byte, error) {
 func requestDeviceAuth(ctx context.Context, endpoint, clientID, scopes string) (deviceAuth, error) {
 	form := url.Values{"client_id": {clientID}, "scope": {scopes}}
 	var out deviceAuth
-	if err := postForm(ctx, endpoint, form, &out); err != nil {
+	err := retry(ctx, 3, func() error {
+		out = deviceAuth{}
+		return postForm(ctx, endpoint, form, &out)
+	})
+	if err != nil {
 		return deviceAuth{}, err
 	}
 	if out.DeviceCode == "" || out.UserCode == "" {
@@ -117,7 +183,7 @@ func postForm(ctx context.Context, endpoint string, form url.Values, out any) er
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := deviceHTTP.Do(req)
 	if err != nil {
 		return err
 	}
@@ -135,6 +201,26 @@ func postForm(ctx context.Context, endpoint string, form url.Values, out any) er
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	return nil
+}
+
+// retry absorbs a cold provider: the first request after a deploy can lose the
+// TLS handshake while the container is still starting.
+func retry(ctx context.Context, attempts int, fn func() error) error {
+	var err error
+	for i := 0; i < attempts; i++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(300*(i+1)) * time.Millisecond):
+		}
+	}
+	return err
 }
 
 // pollDeviceToken blocks until the user approves the code, the code expires,

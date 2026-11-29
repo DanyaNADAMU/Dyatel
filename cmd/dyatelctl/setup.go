@@ -63,6 +63,7 @@ type setupOptions struct {
 	linger        bool
 	noService     bool
 	runtimeScoped bool
+	deviceSignIn  bool
 }
 
 func runSetup(cmd *cobra.Command, _ []string) error {
@@ -123,6 +124,7 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 			return err
 		}
 		o.token = tok
+		o.deviceSignIn = true
 	}
 	c := client.New(o.api, o.token, "", "").WithTimeout(10 * time.Second)
 	hosts, err := c.ListHosts()
@@ -452,7 +454,11 @@ func printSetupSummary(out io.Writer, name, transport, endpoint string, forwards
 	}
 	if o.runtimeScoped {
 		fmt.Fprintf(out, "  credentials: host_read token for %s in ~/.config/dyatel/env\n", name)
-		fmt.Fprintf(out, "               (the bootstrap PAT can be revoked in the panel now)\n")
+		if o.deviceSignIn {
+			fmt.Fprintf(out, "               (signed in with a device code; no PAT was stored)\n")
+		} else {
+			fmt.Fprintf(out, "               (the bootstrap PAT can be revoked in the panel now)\n")
+		}
 	}
 	if !o.noService {
 		printLingerHint(out, o.linger)

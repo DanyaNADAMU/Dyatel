@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.11.0] - 2026-11-29
+
 ### Added
 - **Device sign-in for `dyatelctl setup`**: with no `--token`, setup runs the
   OIDC device grant (RFC 8628) against the public `dyatel-cli` client, prints a
@@ -20,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by the Ansible role.
 - Panel "Connect machine" now prints a single command with no token and
   explains the device-code approval; nothing secret is shown.
+- Device-grant HTTP prefers IPv4 and retries discovery: a dual-stack provider
+  whose AAAA address stalls TLS no longer breaks sign-in.
 
 ## [v2.10.0] - 2026-11-29
 

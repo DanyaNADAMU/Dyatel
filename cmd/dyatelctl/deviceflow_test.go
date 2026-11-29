@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,5 +160,24 @@ func TestDeviceSignInRequiresDeviceEndpoints(t *testing.T) {
 	_, err := deviceSignIn(context.Background(), api.URL, &out)
 	if err == nil || !strings.Contains(err.Error(), "does not offer the device grant") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestIPv4FirstOrdering(t *testing.T) {
+	addrs := []net.IPAddr{
+		{IP: net.ParseIP("2a13:d207:494:21::8002")},
+		{IP: net.ParseIP("81.30.105.65")},
+		{IP: net.ParseIP("fd00::1")},
+		{IP: net.ParseIP("10.0.40.21")},
+	}
+	got := ipv4First(addrs)
+	want := []string{"81.30.105.65", "10.0.40.21", "2a13:d207:494:21::8002", "fd00::1"}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d", len(got))
+	}
+	for i := range want {
+		if got[i].IP.String() != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
 	}
 }
