@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.5] - 2026-11-29
+
+### Fixed
+- **A tunnel that handshakes and carries nothing**: `POST
+  /hosts/{id}/consumer-key` accepted the *client's own* key as the consumer's.
+  The proxy config then held two `[Peer]` blocks with one `PublicKey` and two
+  different `AllowedIPs`; WireGuard keeps a single peer, so the handshake
+  succeeded while every packet was dropped — and the client's rendered
+  `Address` no longer matched the address the proxer routed to. The API now
+  answers `409` when the consumer key equals the host's client key, and
+  `RenderGWConfig` refuses to write such a config at all, so a row created
+  before the guard surfaces as a reconcile error instead of a dead tunnel.
+- Registering the same consumer key twice no longer reallocates the peer's
+  tunnel address (it was silently renumbering a live peer on every retry).
+
 ## [v2.7.4] - 2026-11-29
 
 ### Fixed

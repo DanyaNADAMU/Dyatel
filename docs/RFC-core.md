@@ -274,6 +274,16 @@ locally generated key. A hand-rolled setup does the same with
 `wg genkey`. The core could not leak a user private key because
 it never had one.
 
+**One key is one peer.** The client and the consumer are two peers on the
+same interface, so their public keys must differ. Registering the client's
+own key as the consumer's produced two `[Peer]` blocks sharing a
+`PublicKey` with different `AllowedIPs`; WireGuard keeps a single peer, and
+the tunnel handshakes while silently dropping every packet. The API refuses
+that with `409`, and `RenderGWConfig` fails instead of writing such a
+config, so a row written before the guard cannot turn into a dead interface.
+A second device belonging to the same person is fine — the key is what has
+to differ, not the identity.
+
 ### 3.4c bring-up paths (manual or Ansible, per side)
 
 Both user sides (client and consumer) bring up their side either way;

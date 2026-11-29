@@ -202,8 +202,11 @@ func TestPatchHost(t *testing.T) {
 
 	// The first consumer registers their BYOK key so the switch below has
 	// something to actually invalidate.
+	// The consumer's device key must differ from the host's client key: one key
+	// cannot be two peers (that is the defect TestConsumerKeyMustDifferFromClientKey
+	// pins), so this uses a key of its own.
 	if rec := do(t, s, "POST", path+"/consumer-key", c1, "",
-		map[string]string{"wg_public_key": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="}); rec.Code != 204 {
+		map[string]string{"wg_public_key": "d29ybGQgaGVsbG8gOTg3NjU0MzIxRkVQQ0JBREVGSA=="}); rec.Code != 204 {
 		t.Fatalf("register consumer key: got %d: %s", rec.Code, rec.Body)
 	}
 

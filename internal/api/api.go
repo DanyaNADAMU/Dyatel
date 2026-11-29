@@ -477,6 +477,23 @@ func (s *Server) registerConsumerKey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad key (want 44-char wg public key)", 400)
 		return
 	}
+	// A host is reachable through exactly one peer per key. Registering the
+	// client's own key as the consumer's produced two [Peer] blocks sharing a
+	// PublicKey but carrying different AllowedIPs; WireGuard keeps one and the
+	// tunnel handshakes while silently dropping every packet. A second device
+	// of the same person is legitimate — the same key is not.
+	if h.WGPublicKey != "" && in.PublicKey == h.WGPublicKey {
+		http.Error(w,
+			"consumer key must differ from the host's client key: one key cannot be two peers",
+			http.StatusConflict)
+		return
+	}
+	// Re-registering the same key is a no-op: rotating the allocation on an
+	// identical request would move the peer's address for no reason.
+	if h.ConsumerWGPublicKey != nil && *h.ConsumerWGPublicKey == in.PublicKey {
+		w.WriteHeader(204)
+		return
+	}
 	tv4, tv6, err := s.al.TunnelIPs(r.Context(), h.Node, h.Transport)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
