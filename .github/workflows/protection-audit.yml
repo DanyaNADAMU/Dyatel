@@ -15,6 +15,6 @@ permissions:
 
 jobs:
   audit:
-    uses: Danyanadamu/Workflows/.github/workflows/protection-audit.yml@v1
+    uses: Danyanadamu/Workflows/.github/workflows/protection-audit.yml@v1.1
     secrets:
       protection_token: ${{ secrets.PROTECTION_AUDIT_TOKEN }}
