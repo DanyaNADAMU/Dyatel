@@ -168,6 +168,14 @@ func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 	if h.State != "active" {
 		return nil, nil // suspended hosts: interface absent (reconcile removes)
 	}
+	// Defence in depth: the API refuses a consumer key equal to the client's,
+	// but a row written before that guard (or by hand) must not turn into a
+	// silently broken interface. Two peers sharing a PublicKey means one of
+	// them loses its AllowedIPs, and the tunnel handshakes while carrying
+	// nothing — an error is far cheaper to diagnose.
+	if h.ConsumerWGPublicKey != nil && *h.ConsumerWGPublicKey != "" && *h.ConsumerWGPublicKey == h.WGPublicKey {
+		return nil, fmt.Errorf("host %q: consumer key equals the client key; one key cannot be two peers", h.Name)
+	}
 	var b strings.Builder
 	b.WriteString("# Managed by dyatel-core. Do not edit.\n")
 	b.WriteString("[Interface]\n")
