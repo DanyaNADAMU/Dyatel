@@ -1,0 +1,130 @@
+package tunnel
+
+import (
+	"strings"
+	"testing"
+
+	"nadamu/dyatel/internal/config"
+	"nadamu/dyatel/internal/store"
+	"nadamu/dyatel/internal/transport/wireguard"
+)
+
+func renderClient(t *testing.T, transport string) []byte {
+	t.Helper()
+	cfg := &config.Config{
+		PublicEndpointHost: "dyatel.test.nada.mu",
+		PublicIPv4:         "195.58.153.219",
+		AWGMTU:             1280,
+		TunnelIPv4NetWG:    "10.66.66.0/24",
+		TunnelIPv6NetWG:    "fd66:66::/64",
+		TunnelIPv4NetAWG:   "10.77.77.0/24",
+		TunnelIPv6NetAWG:   "fd77:77::/64",
+	}
+	v4, v6 := "10.66.66.25/32", "fd66:66::19/128"
+	if transport == "amneziawg" {
+		v4, v6 = "10.77.77.25/32", "fd77:77::19/128"
+	}
+	h := store.Host{
+		Name: "danya", Transport: transport, TunnelIPv4: v4, TunnelIPv6: v6,
+		ListenPort: 51826, Keepalive: 25, State: "active",
+		WGPublicKey:    "I5ppjgq3jcpX5E4UaCGAxNiyqimKpdqcvkz5fJzEg1Q=",
+		WGPreSharedKey: "B7GmejcOfk3dz0xD3wiD6E/SdfioM01vWBuKjLaTqzY=",
+		GWPublicKey:    "iSw4vOnWok9ZpJpvqTb5bQKmW2GVxjRSy9IGqHJ2uXM=",
+		GWPrivateKey:   "unused",
+		Params:         []byte(`{"jc":4}`),
+	}
+	raw, err := wireguard.New(cfg).RenderClientConfig(h)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	return raw
+}
+
+func TestParseWireGuardRendersPlainUAPI(t *testing.T) {
+	key := "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A="
+	c, err := ParseWGQuick(renderClient(t, "wireguard"), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MTU != DefaultMTU {
+		t.Fatalf("mtu = %d, want %d", c.MTU, DefaultMTU)
+	}
+	if len(c.AWG) != 0 {
+		t.Fatalf("plain wireguard carried awg knobs: %v", c.AWG)
+	}
+	if len(c.Addresses) != 2 || c.Addresses[0] != "10.66.66.25" || c.Addresses[1] != "fd66:66::19" {
+		t.Fatalf("addresses = %v", c.Addresses)
+	}
+	uapi, err := c.ToUAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(uapi, "jc=") || strings.Contains(uapi, "h1=") {
+		t.Fatalf("plain wireguard UAPI carries awg knobs:\n%s", uapi)
+	}
+	for _, want := range []string{"private_key=", "public_key=", "preshared_key=",
+		"endpoint=195.58.153.219:51826", "persistent_keepalive_interval=25", "allowed_ip=10.66.66.1/32"} {
+		if !strings.Contains(uapi, want) {
+			t.Errorf("uapi missing %q:\n%s", want, uapi)
+		}
+	}
+}
+
+func TestParseAmneziaWGRendersKnobs(t *testing.T) {
+	c, err := ParseWGQuick(renderClient(t, "amneziawg"), "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MTU != AmneziaWGMTU {
+		t.Fatalf("mtu = %d, want %d", c.MTU, AmneziaWGMTU)
+	}
+	if c.AWG["jc"] != "4" || c.AWG["h1"] != "5325" || c.AWG["s1"] != "88" {
+		t.Fatalf("awg knobs not parsed: %v", c.AWG)
+	}
+	uapi, err := c.ToUAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"jc=4", "jmin=40", "s1=88", "h1=5325", "h4=41"} {
+		if !strings.Contains(uapi, want) {
+			t.Errorf("uapi missing %q:\n%s", want, uapi)
+		}
+	}
+}
+
+func TestParseRejectsPlaceholderKey(t *testing.T) {
+	if _, err := ParseWGQuick(renderClient(t, "wireguard"), ""); err == nil {
+		t.Fatal("expected error without a private key")
+	}
+}
+
+func TestOverrideEndpointRequiresHostPort(t *testing.T) {
+	c, err := ParseWGQuick(renderClient(t, "wireguard"), "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.OverrideEndpoint("nonsense"); err == nil {
+		t.Fatal("bad endpoint accepted")
+	}
+	if err := c.OverrideEndpoint("10.0.40.21:51826"); err != nil {
+		t.Fatal(err)
+	}
+	if c.Endpoint != "10.0.40.21:51826" {
+		t.Fatalf("endpoint = %q", c.Endpoint)
+	}
+}
+
+func TestParseForward(t *testing.T) {
+	cases := map[string]Forward{"8080": {"tcp", 8080}, "8080/udp": {"udp", 8080}, "53/UDP": {"udp", 53}}
+	for in, want := range cases {
+		got, err := ParseForward(in)
+		if err != nil || got != want {
+			t.Fatalf("ParseForward(%q) = %+v, %v; want %+v", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"0", "70000", "80/sctp", "x"} {
+		if _, err := ParseForward(bad); err == nil {
+			t.Fatalf("ParseForward(%q) accepted", bad)
+		}
+	}
+}

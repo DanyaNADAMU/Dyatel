@@ -76,6 +76,25 @@ private key. Fill it in:
 sed -i "s|{{PRIVATE_KEY}}|$(cat /etc/dyatel-client.key)|" /etc/wireguard/dyatel.conf
 ```
 
+### 1.3a Rootless alternative: `dyatelctl up` (no root, no wg-quick)
+
+On a machine where you have no root (a laptop, a shared host, an invitee),
+skip `wg-quick` entirely: the tunnel runs inside `dyatelctl` with an embedded
+userspace device — no `/dev/net/tun`, no firewall edits, no `sudo`.
+
+```bash
+wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key   # BYOK key
+# ...register its public half on the host, then:
+dyatelctl up <host-id> --key ~/.config/dyatel.key
+```
+
+`up` pulls the rendered config, re-syncs the published forwards every 15s and
+keeps the tunnel alive on its own; forwards are bridged to `127.0.0.1:<target>`
+(change with `--target-host`). Both transports are supported — AmneziaWG is
+the default, `--endpoint` overrides the proxer address if your local DNS hands
+out fake IPs. Offline/Tier-0 mode consumes a file: `dyatelctl up --config
+file.conf --forward 25565/tcp --key ~/.config/dyatel.key`.
+
 ### 1.4 Bring the tunnel up
 
 ```bash

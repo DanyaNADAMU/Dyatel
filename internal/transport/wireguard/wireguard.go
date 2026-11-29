@@ -89,7 +89,7 @@ func (w *WG) render(h store.Host, tpl *template.Template) ([]byte, error) {
 		PrivateKey string
 	}{
 		Host:      h,
-		Endpoint:  w.cfg.PublicEndpointHost,
+		Endpoint:  w.cfg.TunnelEndpointHost(),
 		ListenIP:  w.cfg.GatewayIP(h.Transport),
 		GWIPv6:    w.cfg.GatewayIPv6(h.Transport),
 		Keepalive: h.Keepalive,

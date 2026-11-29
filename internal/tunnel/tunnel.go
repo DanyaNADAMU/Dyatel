@@ -1,0 +1,351 @@
+// Package tunnel runs a WireGuard/AmneziaWG tunnel entirely in user space:
+// the wireguard-go netstack device owns its TCP/IP stack in memory, so no
+// root, no /dev/net/tun, no wg-quick and no firewall changes are needed on
+// the client machine. Forwards are bridged from the tunnel address to
+// localhost services.
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/amnezia-vpn/amneziawg-go/conn"
+	"github.com/amnezia-vpn/amneziawg-go/device"
+	"github.com/amnezia-vpn/amneziawg-go/tun/netstack"
+)
+
+// Forward is one published port the proxer DNATs into this tunnel.
+type Forward struct {
+	Proto      string // "tcp" or "udp"
+	TargetPort int
+}
+
+func (f Forward) String() string { return fmt.Sprintf("%d/%s", f.TargetPort, f.Proto) }
+
+// ParseForward accepts "PORT", "PORT/tcp" or "PORT/udp".
+func ParseForward(s string) (Forward, error) {
+	portStr, proto, ok := strings.Cut(s, "/")
+	if !ok {
+		proto = "tcp"
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return Forward{}, fmt.Errorf("bad forward %q: port must be 1-65535", s)
+	}
+	proto = strings.ToLower(proto)
+	if proto != "tcp" && proto != "udp" {
+		return Forward{}, fmt.Errorf("bad forward %q: proto must be tcp or udp", s)
+	}
+	return Forward{Proto: proto, TargetPort: port}, nil
+}
+
+// Runner owns the userspace device and its active forward listeners.
+type Runner struct {
+	cfg        *Config
+	dev        *device.Device
+	net        *netstack.Net
+	addrs      []netip.Addr
+	targetHost string
+	logf       func(string, ...any)
+
+	mu      sync.Mutex
+	closers map[Forward]io.Closer
+}
+
+// Start brings the device up from cfg, pointing forwards at targetHost
+// (usually 127.0.0.1: the proxer's public port must reach the local service).
+func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	addrs := make([]netip.Addr, 0, len(cfg.Addresses)+2)
+	for _, a := range cfg.Addresses {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			return nil, fmt.Errorf("bad address %q: %w", a, err)
+		}
+		addrs = append(addrs, ip)
+	}
+	// :: and 127.0.0.1 are added by CreateNetTUN implicitly only for DNS; the
+	// gVisor stack needs the tunnel addresses to accept DNATed packets.
+	tdev, tnet, err := netstack.CreateNetTUN(addrs, nil, cfg.MTU)
+	if err != nil {
+		return nil, fmt.Errorf("netstack: %w", err)
+	}
+	dev := device.NewDevice(tdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "dyatel: "))
+	uapi, err := cfg.ToUAPI()
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	if cfg.ListenPort > 0 {
+		// The side that gets dialed must answer on a known port (the tests
+		// stand in for the proxer); clients keep the ephemeral default.
+		uapi = fmt.Sprintf("listen_port=%d\n", cfg.ListenPort) + uapi
+	}
+	if err := dev.IpcSet(uapi); err != nil {
+		dev.Close()
+		return nil, fmt.Errorf("device config: %w", err)
+	}
+	if err := dev.Up(); err != nil {
+		dev.Close()
+		return nil, fmt.Errorf("device up: %w", err)
+	}
+	return &Runner{
+		cfg: cfg, dev: dev, net: tnet, addrs: addrs,
+		targetHost: targetHost, logf: logf,
+		closers: map[Forward]io.Closer{},
+	}, nil
+}
+
+// SyncForwards converges the open listeners to want: nothing is bounced for
+// forwards that stay, new ones open, removed ones close.
+func (r *Runner) SyncForwards(ctx context.Context, want []Forward) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wanted := map[Forward]bool{}
+	for _, f := range want {
+		wanted[f] = true
+	}
+	for f, c := range r.closers {
+		if !wanted[f] {
+			_ = c.Close()
+			delete(r.closers, f)
+			r.logf("closed %s -> %s", f, r.target(f))
+		}
+	}
+	var firstErr error
+	for f := range wanted {
+		if _, ok := r.closers[f]; ok {
+			continue
+		}
+		var closer io.Closer
+		var err error
+		switch f.Proto {
+		case "tcp":
+			closer, err = r.listenTCP(f)
+		case "udp":
+			closer, err = r.listenUDP(f)
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", f, err)
+			}
+			continue
+		}
+		r.closers[f] = closer
+		r.logf("forwarding %s -> %s", f, r.target(f))
+	}
+	return firstErr
+}
+
+func (r *Runner) target(f Forward) string {
+	return net.JoinHostPort(r.targetHost, strconv.Itoa(f.TargetPort))
+}
+
+// listeners opens one tunnel listener per configured address (v4 + v6): the
+// proxer DNATs both families into this tunnel, so both must answer.
+func (r *Runner) listenTCP(f Forward) (io.Closer, error) {
+	var (
+		lns []net.Listener
+		wg  sync.WaitGroup
+	)
+	for _, a := range r.addrs {
+		ln, err := r.net.ListenTCPAddrPort(netip.AddrPortFrom(a, uint16(f.TargetPort)))
+		if err != nil {
+			r.logf("listen %s/tcp on %s: %v", f.TargetPort, a, err)
+			continue
+		}
+		lns = append(lns, ln)
+		wg.Add(1)
+		go func(ln net.Listener) {
+			defer wg.Done()
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go r.pipe(c, r.target(f))
+			}
+		}(ln)
+	}
+	if len(lns) == 0 {
+		return nil, errors.New("no tunnel address could listen")
+	}
+	return closerFunc(func() error {
+		for _, ln := range lns {
+			_ = ln.Close()
+		}
+		wg.Wait()
+		return nil
+	}), nil
+}
+
+func (r *Runner) pipe(src net.Conn, target string) {
+	dst, err := net.DialTimeout("tcp", target, 5*time.Second)
+	if err != nil {
+		r.logf("dial %s: %v", target, err)
+		_ = src.Close()
+		return
+	}
+	defer dst.Close()
+	defer src.Close()
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(dst, src); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(src, dst); done <- struct{}{} }()
+	<-done
+}
+
+func (r *Runner) listenUDP(f Forward) (io.Closer, error) {
+	var (
+		pcs []*udpListener
+		wg  sync.WaitGroup
+	)
+	for _, a := range r.addrs {
+		pc, err := r.net.ListenUDPAddrPort(netip.AddrPortFrom(a, uint16(f.TargetPort)))
+		if err != nil {
+			r.logf("listen %s/udp on %s: %v", f.TargetPort, a, err)
+			continue
+		}
+		ul := &udpListener{pc: pc, sessions: map[string]*udpSession{}}
+		pcs = append(pcs, ul)
+		wg.Add(1)
+		go func(ul *udpListener) {
+			defer wg.Done()
+			buf := make([]byte, 65535)
+			for {
+				n, from, err := ul.pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				ul.forward(buf[:n], from, r.target(f), r.logf)
+			}
+		}(ul)
+	}
+	if len(pcs) == 0 {
+		return nil, errors.New("no tunnel address could listen")
+	}
+	return closerFunc(func() error {
+		for _, ul := range pcs {
+			_ = ul.pc.Close()
+			ul.closeSessions()
+		}
+		wg.Wait()
+		return nil
+	}), nil
+}
+
+type udpSession struct {
+	conn    net.Conn
+	lastUse time.Time
+}
+
+type udpListener struct {
+	pc       net.PacketConn
+	mu       sync.Mutex
+	sessions map[string]*udpSession
+}
+
+// forward keeps one local UDP socket per tunnel peer, so replies route back
+// to the right client (conntrack on the proxer relies on the tuple).
+func (ul *udpListener) forward(payload []byte, from net.Addr, target string, logf func(string, ...any)) {
+	ul.mu.Lock()
+	s, ok := ul.sessions[from.String()]
+	if !ok {
+		c, err := net.DialTimeout("udp", target, 5*time.Second)
+		if err != nil {
+			ul.mu.Unlock()
+			logf("udp dial %s: %v", target, err)
+			return
+		}
+		s = &udpSession{conn: c}
+		ul.sessions[from.String()] = s
+		go func() {
+			buf := make([]byte, 65535)
+			for {
+				n, err := s.conn.Read(buf)
+				if err != nil {
+					return
+				}
+				if _, err := ul.pc.WriteTo(buf[:n], from); err != nil {
+					return
+				}
+			}
+		}()
+	}
+	s.lastUse = time.Now()
+	ul.mu.Unlock()
+	if _, err := s.conn.Write(payload); err != nil {
+		logf("udp write %s: %v", target, err)
+	}
+}
+
+func (ul *udpListener) closeSessions() {
+	ul.mu.Lock()
+	defer ul.mu.Unlock()
+	for k, s := range ul.sessions {
+		_ = s.conn.Close()
+		delete(ul.sessions, k)
+	}
+}
+
+// Close tears the device down; forwards die with it.
+func (r *Runner) Close() error {
+	r.mu.Lock()
+	for f, c := range r.closers {
+		_ = c.Close()
+		delete(r.closers, f)
+	}
+	r.mu.Unlock()
+	if r.dev != nil {
+		r.dev.Close() // returns nothing; the device is torn down synchronously
+	}
+	return nil
+}
+
+// Endpoint reports the proxy address in use, for operator feedback.
+func (r *Runner) Endpoint() string { return r.cfg.Endpoint }
+
+// mustResolve turns host:port into a numeric UDP address; IpcSet rejects names.
+func mustResolve(hostPort string) string {
+	if a, err := net.ResolveUDPAddr("udp", hostPort); err == nil {
+		return a.String()
+	}
+	return hostPort
+}
+
+// DialTCP dials addr from inside the tunnel. The daemon never needs it — the
+// kernel routes DNATed packets — but a peer that has to pull traffic itself
+// (and the integration test) does.
+func (r *Runner) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	return r.net.DialContextTCPAddrPort(ctx, ap)
+}
+
+// DialUDP opens a UDP socket from inside the tunnel.
+func (r *Runner) DialUDP(addr string) (net.Conn, error) {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	c, err := r.net.DialUDPAddrPort(netip.AddrPort{}, ap)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
