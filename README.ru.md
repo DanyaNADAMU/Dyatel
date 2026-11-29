@@ -108,6 +108,13 @@ ansible-playbook playbooks/site.yml
 
 ---
 
+## 📦 Релизы
+
+Каждый подписанный тег публикует готовые бинарники `dyatelctl` (Linux, macOS,
+Windows), бинарники `dyatel-core`, сборку панели и архив исходников — каждый с
+`SHA256SUMS`, пруфом OpenTimestamps и Sigstore-происхождением:
+[github.com/DanyaNADAMU/Dyatel/releases](https://github.com/DanyaNADAMU/Dyatel/releases/latest).
+
 ## 🎛️ Панель управления (v2)
 
 Декларативный путь: один демон `dyatel-core` на каждый проксер

@@ -115,6 +115,13 @@ dyatel_gateway_game_port: 25565
 
 ---
 
+## 📦 Releases
+
+Every signed tag publishes ready `dyatelctl` binaries (Linux, macOS, Windows),
+the `dyatel-core` binaries, the panel bundle and the source archive, each with
+`SHA256SUMS`, an OpenTimestamps proof and Sigstore provenance:
+[github.com/DanyaNADAMU/Dyatel/releases](https://github.com/DanyaNADAMU/Dyatel/releases/latest).
+
 ## 🎛️ Control Plane (v2)
 
 The declarative path: one `dyatel-core` daemon per proxer reconciles the

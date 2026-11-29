@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -16,7 +17,19 @@ import (
 	"nadamu/dyatel/internal/store"
 )
 
+// version is stamped at build time (-ldflags "-X main.version=vX.Y.Z");
+// "dev" marks a local build so a deployed binary is never mistaken for a tag.
+var version = "dev"
+
 func main() {
+	// --version answers before the DSN is touched: a release artifact must be
+	// verifiable on a host that has no database and no dyatel environment.
+	for _, a := range os.Args[1:] {
+		if a == "--version" || a == "-version" {
+			fmt.Printf("dyatel-core %s\n", version)
+			return
+		}
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -65,7 +78,7 @@ func main() {
 		defer c2()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	log.Printf("dyatel-core listening on %s", cfg.Bind)
+	log.Printf("dyatel-core %s listening on %s", version, cfg.Bind)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

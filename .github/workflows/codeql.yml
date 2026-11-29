@@ -1,0 +1,30 @@
+name: CodeQL SAST
+
+# Caller stub: first-party CodeQL static analysis lives in the shared catalog
+# (Danyanadamu/Workflows@sast.yml, pinned at @v1). Go covers the daemon, the
+# CLI and the tunnel engine; javascript-typescript covers the panel's API
+# client and config renderer.
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: '15 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sast:
+    permissions:
+      contents: read
+      security-events: write
+    uses: Danyanadamu/Workflows/.github/workflows/sast.yml@v1
+    with:
+      languages: '["go", "javascript-typescript"]'

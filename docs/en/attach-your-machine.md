@@ -23,6 +23,24 @@ networks drop plain WG handshakes while AWG's obfuscation gets through.
 
 ---
 
+## 0. Install `dyatelctl`
+
+Every release publishes ready binaries for Linux (amd64/arm64), macOS
+(amd64/arm64) and Windows (amd64), with `SHA256SUMS`, an OpenTimestamps
+proof and Sigstore provenance:
+
+```bash
+curl -fsSLo dyatelctl \
+  https://github.com/DanyaNADAMU/Dyatel/releases/latest/download/dyatelctl-v2.7.0-linux-amd64
+chmod +x dyatelctl && sudo install -m 0755 dyatelctl /usr/local/bin/
+dyatelctl version            # dyatelctl v2.7.0 (linux/amd64)
+dyatelctl --version
+```
+
+Verify before trusting it: compare against the release's `SHA256SUMS`
+(or `gh attestation verify dyatelctl --repo DanyaNADAMU/Dyatel`). On a
+machine without root the binary also runs straight from `~/.local/bin`.
+
 ## 1. Client: expose a server behind CGNAT
 
 ### 1.1 Generate the keypair locally (BYOK)
