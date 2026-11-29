@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.8] - 2026-11-29
+
+### Fixed
+- **`GET /tokens` listed revoked credentials**: `RevokeToken` soft-deletes
+  (`revoked_at`), which is correct, but the list query did not filter on it, so
+  a revoked token kept appearing as if it were live. Cleaning up three
+  temporary tokens on production looked like it had failed when it had
+  succeeded — the audit trail of a revoke belongs in `events`, not in the
+  inventory of usable keys.
+
 ## [v2.7.7] - 2026-11-29
 
 ### Fixed
