@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.5.0] - 2026-11-29
+
+### Added
+- **Reboot-safe plain WireGuard**: `dyatel_core` deploys
+  `/etc/modules-load.d/60-ansible-dyatel.conf` and loads the `wireguard`
+  module explicitly. The daemon runs with `ProtectKernelModules=true`, so
+  after a reboot it could not autoload the module while `ip link add
+  wgd-* type wireguard` ran — plain-WG hosts stayed down while userspace
+  AmneziaWG (`type tun`) kept working. Uninstall removes the drop-in.
+
+### Changed
+- **AmneziaWG is the default transport** in every surface: `POST /api/v1/hosts`
+  without `transport`, `dyatelctl hosts create` without `--transport`, and the
+  panel form. Plain WireGuard stays first-class via an explicit
+  `--transport wireguard`.
+- **Canonical role names across API, CLI, panel and docs**: `client` is the
+  NAT-behind machine being published (host owner), `consumer` is the invited
+  private peer. Config endpoints are now
+  `GET /api/v1/hosts/{id}/config/client` (was `/config/proxer`) and
+  `GET /api/v1/hosts/{id}/config/consumer` (was `/config/client`);
+  `/status` reports the peer under the key `client` (was `proxer`).
+- **CLI**: `dyatelctl hosts config <id> client|consumer` (was
+  `proxer|client`), `status` columns `CLIENT`/`CONSUMER`, `gen wireguard`
+  defaults to `amneziawg` and renames `--proxer-pubkey` to `--client-pubkey`
+  (consumer key is `--consumer-pubkey`). `gen` now derives default tunnel
+  addresses from the transport's own network pair.
+- **Panel**: EN/RU labels follow the roles (client/consumer instead of
+  proxer/client for host sides), config buttons and onboarding match the new
+  endpoints, and onboarding instructions are generated for both sides.
+- **Docs**: `AGENTS.md`, `RFC-core.md` (§1.1 roles, addressing, endpoints),
+  `docs/{en,ru}/attach-your-machine.md`, both READMEs.
+
 ## [v2.4.0] - 2026-11-27
 
 ### Added

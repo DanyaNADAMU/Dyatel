@@ -27,7 +27,7 @@ import (
 var genCmd = &cobra.Command{
 	Use:   "gen",
 	Short: "Render host configs offline (no daemon, no database)",
-	Long: "gen renders proxer/berg/client configs from flags alone.\n\n" +
+	Long: "gen renders proxer/client/consumer configs from flags alone.\n\n" +
 		"It never contacts the daemon: the renderers are pure functions\n" +
 		"over a store.Host struct, so PG, Authentik and the daemon are a\n" +
 		"convenience (Tier 1), not a requirement (Tier 0 = playbook + gen).",
@@ -51,22 +51,22 @@ func init() {
 	for _, sub := range []*cobra.Command{genWGCmd, genXrayCmd} {
 		f := sub.Flags()
 		f.String("name", "", "host name (a-z0-9-, required)")
-		f.String("transport", "", "transport: wireguard or amneziawg (wireguard cmd only)")
-		f.Int("port", 0, "berg listen port (default: first pool port for the transport)")
+		f.String("transport", "", "transport: amneziawg (default) or wireguard (wireguard cmd only)")
+		f.Int("port", 0, "proxer listen port (default: first pool port for the transport)")
 		f.String("endpoint", "", "public endpoint host clients dial (default: DYATEL_ENDPOINT or localhost)")
-		f.String("listen-ip", "", "berg tunnel IP (default: first host of DYATEL_TUNNEL_V4)")
-		f.String("tunnel4", "", "proxer tunnel IPv4/32 (default: next free in DYATEL_TUNNEL_V4 after listen-ip)")
-		f.String("tunnel6", "", "proxer tunnel IPv6/128 (default: derived from DYATEL_TUNNEL_V6)")
-		f.String("client-tunnel4", "", "consumer tunnel IPv4 (default: proxer IP +1)")
-		f.String("client-tunnel6", "", "consumer tunnel IPv6 (default: proxer IP +1)")
-		f.String("client-pubkey", "", "consumer wg public key (BYOK, client config only)")
-		f.String("proxer-pubkey", "", "proxer wg public key (BYOK; adds the proxer peer to the berg config)")
+		f.String("listen-ip", "", "proxer tunnel IP (default: first host of DYATEL_TUNNEL_V4)")
+		f.String("tunnel4", "", "client tunnel IPv4/32 (default: next free in DYATEL_TUNNEL_V4 after listen-ip)")
+		f.String("tunnel6", "", "client tunnel IPv6/128 (default: derived from DYATEL_TUNNEL_V6)")
+		f.String("consumer-tunnel4", "", "consumer tunnel IPv4 (default: client IP +1)")
+		f.String("consumer-tunnel6", "", "consumer tunnel IPv6 (default: client IP +1)")
+		f.String("consumer-pubkey", "", "consumer wg public key (BYOK, consumer config only)")
+		f.String("client-pubkey", "", "client wg public key (BYOK; adds the client peer to the proxer config)")
 		f.String("params", "{}", "transport params JSON (amneziawg junk header)")
 		f.String("psk", "", "preshared key (default: generate fresh)")
 		f.String("gw-priv", "", "berg gw private key (default: generate fresh)")
 		f.String("sni", "", "xray: TLS SNI (default: endpoint)")
 		f.String("uuid", "", "xray: vless user UUID (default: generate fresh)")
-		f.String("proxer-endpoint", "", "xray: proxer service host berg dials (default: endpoint)")
+		f.String("proxer-endpoint", "", "xray: client service host the proxer dials (default: endpoint)")
 		f.String("mode", "", "xray: masquerade mode, tls or nginx (default: tls)")
 		f.String("ws-path", "", "xray: nginx-mode masquerade websocket path (required in nginx mode)")
 		f.Int("public-port", 0, "xray: nginx-mode public vhost TLS port (default: 443)")
@@ -91,7 +91,7 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 	}
 	c := genConfig()
 
-	transport := "wireguard"
+	transport := "amneziawg"
 	if cmd.Name() == "xray" {
 		transport = "xray-vless"
 	} else if v, _ := f.GetString("transport"); v != "" {
@@ -124,20 +124,27 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		listenIP = c.GatewayIP("wireguard")
 	}
 
-	// Proxer tunnel defaults skip berg's own address: the daemon allocates
-	// from the same nets but never hands out CoreListenIP, so gen must not
-	// either — a colliding /32 breaks routing both sides.
+	// Transport-specific nets: a host on AWG lives in the AWG pair, not in
+	// the legacy 10.13.36.0/24 defaults.
+	netKey := "wireguard"
+	if transport == "amneziawg" {
+		netKey = "amneziawg"
+	}
+
+	// Client tunnel defaults skip the proxer's own address: the daemon
+	// allocates from the same nets but never hands out CoreListenIP, so gen
+	// must not either — a colliding /32 breaks routing both sides.
 	// First host address of the host block: .1-.HostIPMin-1 are the gateway
 	// and reserved infrastructure, so an offline render must start where the
 	// daemon's allocator starts, never at .2.
 	t4, _ := f.GetString("tunnel4")
 	if t4 == "" {
-		ip := nextIP(net.ParseIP(strings.Split(c.NetV4("wireguard"), "/")[0]).To4(), c.HostIPMin)
+		ip := nextIP(net.ParseIP(strings.Split(c.NetV4(netKey), "/")[0]).To4(), c.HostIPMin)
 		t4 = ip.String() + "/32"
 	}
 	t6, _ := f.GetString("tunnel6")
 	if t6 == "" {
-		ip := nextIP(net.ParseIP(strings.Split(c.NetV6("wireguard"), "/")[0]), c.HostIPMin)
+		ip := nextIP(net.ParseIP(strings.Split(c.NetV6(netKey), "/")[0]), c.HostIPMin)
 		t6 = ip.String() + "/128"
 	}
 
@@ -185,10 +192,10 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		State:          "active",
 	}
 
-	// Consumer side: BYOK public key + tunnel IPs (client config only).
-	if ck, _ := f.GetString("client-pubkey"); ck != "" {
-		ct4, _ := f.GetString("client-tunnel4")
-		ct6, _ := f.GetString("client-tunnel6")
+	// Consumer side: BYOK public key + tunnel IPs (consumer config only).
+	if ck, _ := f.GetString("consumer-pubkey"); ck != "" {
+		ct4, _ := f.GetString("consumer-tunnel4")
+		ct6, _ := f.GetString("consumer-tunnel6")
 		if ct4 == "" {
 			ct4 = nextIP(net.ParseIP(strings.TrimSuffix(t4, "/32")).To4(), 1).String()
 		}
@@ -199,9 +206,9 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		h.ConsumerTunnelIPv4 = &ct4
 		h.ConsumerTunnelIPv6 = &ct6
 	}
-	// Proxer BYOK key: registered out-of-band (no daemon here), it only
-	// decides whether the berg config carries a proxer peer at all.
-	if pk, _ := f.GetString("proxer-pubkey"); pk != "" {
+	// Client BYOK key: registered out-of-band (no daemon here), it only
+	// decides whether the proxer config carries a client peer at all.
+	if pk, _ := f.GetString("client-pubkey"); pk != "" {
 		h.WGPublicKey = pk
 	}
 	return h, c, nil
@@ -236,35 +243,35 @@ func runGenWG(cmd *cobra.Command, args []string) error {
 
 	gwCfg, err := wg.RenderGWConfig(h)
 	if err != nil {
-		return fmt.Errorf("berg config: %w", err)
-	}
-	proxerCfg, err := wg.RenderProxerConfig(h)
-	if err != nil {
 		return fmt.Errorf("proxer config: %w", err)
 	}
-	proxerCfg = []byte(strings.Replace(string(proxerCfg),
+	clientCfg, err := wg.RenderClientConfig(h)
+	if err != nil {
+		return fmt.Errorf("client config: %w", err)
+	}
+	clientCfg = []byte(strings.Replace(string(clientCfg),
 		"PrivateKey = "+wireguard.PrivateKeyPlaceholder,
-		"PrivateKey = <fill-proxer-private-key-here>", 1))
+		"PrivateKey = <fill-client-private-key-here>", 1))
 
-	var clientCfg []byte
+	var consumerCfg []byte
 	if h.ConsumerWGPublicKey != nil {
-		clientCfg, err = wg.RenderClientConfig(h)
+		consumerCfg, err = wg.RenderConsumerConfig(h)
 		if err != nil {
-			return fmt.Errorf("client config: %w", err)
+			return fmt.Errorf("consumer config: %w", err)
 		}
-		clientCfg = []byte(strings.Replace(string(clientCfg),
+		consumerCfg = []byte(strings.Replace(string(consumerCfg),
 			"PrivateKey = "+wireguard.PrivateKeyPlaceholder,
-			"PrivateKey = <fill-client-private-key-here>", 1))
+			"PrivateKey = <fill-consumer-private-key-here>", 1))
 	}
 
-	printGenOut(cmd, "berg (gw) config", gwCfg)
-	printGenOut(cmd, "proxer config", proxerCfg)
-	if clientCfg != nil {
-		printGenOut(cmd, "client config", clientCfg)
+	printGenOut(cmd, "proxer (gw) config", gwCfg)
+	printGenOut(cmd, "client config", clientCfg)
+	if consumerCfg != nil {
+		printGenOut(cmd, "consumer config", consumerCfg)
 	} else {
-		fmt.Fprintln(cmd.OutOrStdout(), "# client config: register a consumer BYOK key (--client-pubkey) to render it")
+		fmt.Fprintln(cmd.OutOrStdout(), "# consumer config: register a consumer BYOK key (--consumer-pubkey) to render it")
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "# berg gw private key (generated): %s\n", h.GWPrivateKey)
+	fmt.Fprintf(cmd.OutOrStdout(), "# proxer gw private key (generated): %s\n", h.GWPrivateKey)
 	fmt.Fprintf(cmd.OutOrStdout(), "# psk (generated): %s\n", h.WGPreSharedKey)
 	return nil
 }
@@ -321,11 +328,11 @@ func runGenXray(cmd *cobra.Command, args []string) error {
 
 	srvCfg, err := xr.RenderServerConfig(h)
 	if err != nil {
-		return fmt.Errorf("berg config: %w", err)
+		return fmt.Errorf("proxer server config: %w", err)
 	}
-	proxerCfg, err := xr.RenderProxerConfig(h)
+	clientNote, err := xr.RenderClientConfig(h)
 	if err != nil {
-		return fmt.Errorf("proxer config: %w", err)
+		return fmt.Errorf("client note: %w", err)
 	}
 
 	forwards := []store.Forward{}
@@ -353,14 +360,14 @@ func runGenXray(cmd *cobra.Command, args []string) error {
 			})
 		}
 	}
-	clientCfg, err := xr.RenderClientConfig(h, forwards)
+	consumerCfg, err := xr.RenderConsumerConfig(h, forwards)
 	if err != nil {
-		return fmt.Errorf("client config: %w", err)
+		return fmt.Errorf("consumer config: %w", err)
 	}
 
-	printGenOut(cmd, "berg (server) config", srvCfg)
-	printGenOut(cmd, "proxer note", proxerCfg)
-	printGenOut(cmd, "client config", clientCfg)
+	printGenOut(cmd, "proxer (server) config", srvCfg)
+	printGenOut(cmd, "client note", clientNote)
+	printGenOut(cmd, "consumer config", consumerCfg)
 	fmt.Fprintf(cmd.OutOrStdout(), "# vless uuid (generated): %s\n", id)
 	return nil
 }

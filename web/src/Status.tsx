@@ -119,7 +119,7 @@ export default function Status() {
                 <th className="py-2 pr-4 font-normal">{t.thIface}</th>
                 <th className="py-2 pr-4 font-normal">{t.thTransport}</th>
                 <th className="py-2 pr-4 font-normal">{t.thPort}</th>
-                <th className="py-2 pr-4 font-normal">{t.thProxerPeer}</th>
+                <th className="py-2 pr-4 font-normal">{t.thClientPeer}</th>
                 <th className="py-2 pr-4 font-normal">{t.thConsumerPeer}</th>
                 <th className="py-2 font-normal">{t.thError}</th>
               </tr>
@@ -139,7 +139,7 @@ export default function Status() {
                   <td className="py-2 pr-4 font-mono text-xs">{h.transport}</td>
                   <td className="py-2 pr-4 font-mono text-xs">{h.listen_port}</td>
                   <td className="py-2 pr-4">
-                    <PeerCell peer={h.endpoints?.proxer} neverLabel={t.never} />
+                    <PeerCell peer={h.endpoints?.client} neverLabel={t.never} />
                   </td>
                   <td className="py-2 pr-4">
                     <PeerCell peer={h.endpoints?.consumer} neverLabel={t.never} />

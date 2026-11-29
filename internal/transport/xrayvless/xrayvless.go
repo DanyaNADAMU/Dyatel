@@ -476,27 +476,27 @@ func (x *Xray) RenderServerConfigMulti(hosts []store.Host) ([]byte, error) {
 	return marshal(cfg)
 }
 
-// RenderProxerConfig renders the owner-side note. The proxer runs
-// nothing for this transport: berg dials the services directly at
+// RenderClientConfig renders the client-side note. The client runs
+// nothing for this transport: the proxer dials the services directly at
 // proxer_endpoint, so there is no tunnel client to install.
-func (x *Xray) RenderProxerConfig(h store.Host) ([]byte, error) {
+func (x *Xray) RenderClientConfig(h store.Host) ([]byte, error) {
 	p, err := ParseXrayParams(h.Params)
 	if err != nil {
 		return nil, err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# dyatel host %s - transport xray-vless\n\n", h.Name)
-	b.WriteString("Nothing to run on this side (proxer).\n")
-	fmt.Fprintf(&b, "The berg core terminates the VLESS+TLS leg and dials your services\ndirectly at %s:<target_port> for each forward.\n", p.ProxerEndpoint)
+	b.WriteString("Nothing to run on this side (client).\n")
+	fmt.Fprintf(&b, "The proxer terminates the VLESS+TLS leg and dials your services\ndirectly at %s:<target_port> for each forward.\n", p.ProxerEndpoint)
 	b.WriteString("Expose the forwarded service ports on your public interface as usual;\nno tunnel client, no extra config.\n")
 	return []byte(b.String()), nil
 }
 
-// RenderClientConfig renders the consumer-side xray JSON: one
+// RenderConsumerConfig renders the consumer-side xray JSON: one
 // dokodemo-door inbound per forward on 127.0.0.1:public_port
 // (destination = proxer_endpoint:target_port) routed into the single
-// vless outbound toward berg.
-func (x *Xray) RenderClientConfig(h store.Host, forwards []store.Forward) ([]byte, error) {
+// vless outbound toward the proxer.
+func (x *Xray) RenderConsumerConfig(h store.Host, forwards []store.Forward) ([]byte, error) {
 	p, err := ParseXrayParams(h.Params)
 	if err != nil {
 		return nil, err
@@ -526,7 +526,7 @@ func (x *Xray) RenderClientConfig(h store.Host, forwards []store.Forward) ([]byt
 	// VLESS leg endpoint: in nginx mode the consumer dials the masquerade
 	// vhost (SNI domain on its TLS port, routed by the operator's nginx
 	// to the loopback-only xray ws inbound); in tls mode it dials the
-	// berg pool port directly.
+	// proxer's pool port directly.
 	addr, port, outSS := x.cfg.PublicEndpointHost, h.ListenPort, &streamSettings{
 		Network:  "tcp",
 		Security: "tls",

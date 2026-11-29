@@ -72,6 +72,7 @@ func newTestDaemon(t *testing.T) (*Client, *recorder) {
 	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/dns", 200, `[{"id":"d1","forward_id":"f1","name":"mc1.test.nada.mu","created_at":"2026-11-27T00:00:00Z"}]`)
 	handle("/api/v1/forwards/f1/dns", 200, `{"id":"d1","forward_id":"f1","name":"mc1.test.nada.mu","created_at":"2026-11-27T00:00:00Z"}`)
 	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/config/client", 200, "[Interface]\nPrivateKey = ...\n")
+	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/config/consumer", 200, "[Interface]\nPrivateKey = ...\n")
 	handle("/api/v1/hosts/new/forwards", 200, cannedForward)
 	handle("/api/v1/hosts/new/", 200, cannedHost)
 	handle("/api/v1/unauthorized", 401, "401: unauthenticated\n")
@@ -288,6 +289,13 @@ func TestClientConfigText(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(raw), "[Interface]") {
 		t.Fatalf("config text: %q", raw)
+	}
+	raw, err = cl.ConsumerConfig("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(raw), "[Interface]") {
+		t.Fatalf("consumer config text: %q", raw)
 	}
 }
 

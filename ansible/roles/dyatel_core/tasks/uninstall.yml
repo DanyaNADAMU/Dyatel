@@ -59,6 +59,12 @@
     state: absent
   tags: [config, firewall, uninstall]
 
+- name: Remove wireguard module autoload drop-in
+  ansible.builtin.file:
+    path: /etc/modules-load.d/60-ansible-dyatel.conf
+    state: absent
+  tags: [config, firewall, uninstall]
+
 - name: Remove dyatel system user and group
   ansible.builtin.user:
     name: "{{ dyatel_core_user }}"
