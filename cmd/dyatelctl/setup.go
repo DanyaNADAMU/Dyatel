@@ -31,6 +31,10 @@ var setupCmd = &cobra.Command{
 		"Managed mode generates a BYOK keypair locally, creates (or reuses) the\n" +
 		"host, caches the rendered config and the forwards, proves the tunnel\n" +
 		"handshakes, and installs a systemd user unit that survives reboots.\n\n" +
+		"Without a token the command signs in through Authentik's device grant:\n" +
+		"it prints a short code, you approve it on a phone or another browser,\n" +
+		"and the machine stores only a read-only token for its own host.\n" +
+		"--token (or DYATEL_TOKEN) keeps the non-interactive path.\n\n" +
 		"Offline mode (--config) does the same from one exported file, with no\n" +
 		"API, no token and no control plane at all.\n\n" +
 		"The unit keeps running when the control plane is down: `up` falls back to\n" +
@@ -108,8 +112,17 @@ func runSetup(cmd *cobra.Command, _ []string) error {
 }
 
 func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
-	if o.api == "" || o.token == "" {
-		return fmt.Errorf("managed setup needs --api and --token (or --config for the offline path)")
+	if o.api == "" {
+		return fmt.Errorf("managed setup needs --api (or --config for the offline path)")
+	}
+	if o.token == "" {
+		// No PAT: sign in through Authentik's device grant. The OIDC access
+		// token is used only to create the host and mint the runtime token.
+		tok, err := deviceSignIn(cmd.Context(), o.api, out)
+		if err != nil {
+			return err
+		}
+		o.token = tok
 	}
 	c := client.New(o.api, o.token, "", "").WithTimeout(10 * time.Second)
 	hosts, err := c.ListHosts()
@@ -674,7 +687,7 @@ WantedBy=default.target
 func init() {
 	f := setupCmd.Flags()
 	f.String("api", "", "daemon base URL (env DYATEL_API)")
-	f.String("token", "", "personal access token, dyatel_* (env DYATEL_TOKEN)")
+	f.String("token", "", "personal access token, dyatel_* (env DYATEL_TOKEN); omit to sign in with a device code")
 	f.String("host", "", "existing host name or id (default: create/reuse one named after this machine)")
 	f.String("side", "client", "which side of the host: client (serve the forwarded ports) or consumer (dial them)")
 	f.String("transport", "amneziawg", "transport for a newly created host: amneziawg or wireguard")

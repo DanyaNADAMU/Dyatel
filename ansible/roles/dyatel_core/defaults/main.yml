@@ -68,6 +68,14 @@ dyatel_core_oidc_introspection_url: >-
                ~ '/application/o/userinfo/') }}
 dyatel_core_oidc_client_id: "{{ vault_dyatel_oidc_client_id | default('') }}"
 dyatel_core_oidc_client_secret: "{{ vault_dyatel_oidc_client_secret | default('') }}"
+# Device-code sign-in for `dyatelctl setup` (RFC 8628). The issuer is the
+# dedicated public `dyatel-cli` provider; the CLI discovers the device and
+# token endpoints from it, so the core only advertises the pair.
+dyatel_core_oidc_issuer: >-
+  {{ dyatel_core_oidc_issuer_override
+     | default('https://auth.' ~ (dyatel_core_base_domain | default('test.nada.mu'))
+               ~ '/application/o/dyatel-cli/') }}
+dyatel_core_oidc_cli_client_id: "{{ vault_dyatel_cli_client_id | default('dyatel-cli') }}"
 dyatel_core_oidc_admin_group: "authentik Admins"
 # Break-glass Basic admin (argon2id PHC hash; leave empty to disable)
 dyatel_core_fallback_admin_user: "{{ vault_dyatel_fallback_admin_user | default('') }}"

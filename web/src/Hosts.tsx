@@ -286,15 +286,14 @@ function ConfigBlock({
   );
 }
 
-// ConnectMachine mints a PAT and prints the one command a fresh machine runs.
-// The command has no --host: `setup` creates a host named after that machine,
-// which keeps BYOK honest (the key is generated there, never here).
+// ConnectMachine prints the one command a fresh machine runs. No token is
+// minted here: `setup` signs in through Authentik's device grant, shows a code
+// and stores a read-only token for the host it creates. Nothing secret is
+// displayed in the panel, so nothing has to be revoked afterwards.
 function ConnectMachine() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const mint = useMutation({ mutationFn: () => api.createToken("machine-setup") });
-  const secret = mint.data?.token ?? "";
-  const command = `curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \\\n  | sh -s -- --api ${location.origin} --token ${secret || "<PAT>"}`;
+  const command = `curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \\\n  | sh -s -- --api ${location.origin}`;
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void navigator.clipboard.writeText(command);
@@ -312,30 +311,16 @@ function ConnectMachine() {
       {open && (
         <div className="mt-2 w-full space-y-2 rounded-lg border border-zinc-300 dark:border-zinc-700 p-3">
           <p className="text-xs opacity-70">{t.connectMachineHint}</p>
-          {!secret && (
+          <div className="relative">
             <button
-              className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-              disabled={mint.isPending}
-              onClick={() => mint.mutate()}
+              className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
+              onClick={copy}
             >
-              {mint.isPending ? t.rendering : t.generateCommand}
+              {copied ? t.copied : t.copy}
             </button>
-          )}
-          {mint.isError && <p className="text-xs text-red-600">{String(mint.error.message)}</p>}
-          {secret && (
-            <>
-              <div className="relative">
-                <button
-                  className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
-                  onClick={copy}
-                >
-                  {copied ? t.copied : t.copy}
-                </button>
-                <pre className="code">{command}</pre>
-              </div>
-              <p className="text-xs text-amber-700 dark:text-amber-400">{t.tokenShownOnce}</p>
-            </>
-          )}
+            <pre className="code">{command}</pre>
+          </div>
+          <p className="text-xs opacity-60">{t.connectMachineDeviceFlow}</p>
         </div>
       )}
     </div>

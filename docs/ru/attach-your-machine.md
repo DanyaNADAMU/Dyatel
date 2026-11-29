@@ -49,8 +49,13 @@ dyatelctl --version
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
-  | sh -s -- --api https://dyatel.<domain> --token dyatel_…   # PAT из панели
+  | sh -s -- --api https://dyatel.<domain>
 ```
+
+Токен копировать не нужно: `setup` печатает короткий код, вы подтверждаете его
+в Authentik с телефона или другого браузера (OIDC device grant, RFC 8628), и на
+машине сохраняется только read-only токен её собственного хоста. Для скриптов
+`--token dyatel_…` по-прежнему работает и пропускает подтверждение.
 
 Команда скачивает подписанный релиз и сверяет `SHA256SUMS`, генерирует
 BYOK-ключ в `~/.config/dyatel/keys/<host>.key` (`0600`), создаёт хост с
@@ -68,9 +73,10 @@ BYOK-ключ в `~/.config/dyatel/keys/<host>.key` (`0600`), создаёт х�
 - Совсем без control plane: `--config <экспортированный.conf>` и без токена.
 - Без сервиса (только ключи, кэш и конфиг): `--no-service`.
 
-`setup` обменивает bootstrap-PAT на **host_read**-токен, привязанный к
-новому хосту, и кладёт в `~/.config/dyatel/env` (`0600`) только его;
-bootstrap-токен на диск не попадает и его можно сразу отозвать в панели.
+`setup` сужает то, чем выполнен вход (bootstrap-PAT или короткоживущий OIDC
+access token), до **host_read**-токена, привязанного к новому хосту, и кладёт
+в `~/.config/dyatel/env` (`0600`) только его. PAT на диск не попадает, и его
+можно сразу отозвать в панели.
 Runtime-токен читает только конфиг и форварды своего хоста — без мутаций,
 DNS и чужих хостов, поэтому украденная учётка ноутбука не равна захвату
 аккаунта. Повторный `setup` с тем же scoped-токеном переиспользует его.

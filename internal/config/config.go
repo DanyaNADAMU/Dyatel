@@ -60,6 +60,8 @@ type Config struct {
 	OIDCIntrospectionURL string // userinfo/introspection for admin group sync
 	OIDCClientID         string
 	OIDCClientSecret     string
+	OIDCIssuer           string // public cli provider issuer for the device grant
+	OIDCCLIClientID      string // public client id announced by /auth/info
 	AuthentikAdminGroup  string
 	// TrustSubHeader enables the X-Dyatel-Sub identity path for a fronting
 	// proxy that authenticates users itself. It is off by default: the header
@@ -200,6 +202,8 @@ func load() *Config {
 		OIDCIntrospectionURL: env("DYATEL_OIDC_INTROSPECTION_URL", ""),
 		OIDCClientID:         env("DYATEL_OIDC_CLIENT_ID", ""),
 		OIDCClientSecret:     env("DYATEL_OIDC_CLIENT_SECRET", ""),
+		OIDCIssuer:           env("DYATEL_OIDC_ISSUER", ""),
+		OIDCCLIClientID:      env("DYATEL_OIDC_CLI_CLIENT_ID", ""),
 		AuthentikAdminGroup:  env("DYATEL_OIDC_ADMIN_GROUP", "Dyatel Admins"),
 		TrustSubHeader:       envBool("DYATEL_TRUST_SUB_HEADER", false),
 		FallbackAdminUser:    env("DYATEL_FALLBACK_ADMIN_USER", ""),
