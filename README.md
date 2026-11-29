@@ -72,17 +72,20 @@ ansible-playbook playbooks/dyatel.yml -i inventory/dyatel/production.yml
 break-glass admin), then mint a personal access token under **Tokens**.
 
 ### Step 3: Attach your machine (one command, no root)
-On the home machine behind NAT — mint a PAT in step 2 and paste it here:
+On the home machine behind NAT — no token to copy:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
-  | sh -s -- --api https://dyatel.<domain> --token dyatel_…
+  | sh -s -- --api https://dyatel.<domain>
 ```
 
-The installer downloads the signed release, verifies `SHA256SUMS`, generates
-the BYOK keypair locally, creates a host named after the machine, caches the
+`setup` prints a short code that you approve in Authentik on any device (OIDC
+device grant); `--token dyatel_…` remains for non-interactive scripts. The
+installer downloads the signed release, verifies `SHA256SUMS`, generates the
+BYOK keypair locally, creates a host named after the machine, caches the
 config and forwards, proves the handshake and installs a systemd **user**
-service (`dyatel-up@<host>`) that survives reboots. No `sudo` is involved;
+service (`dyatel-up@<host>`) that survives reboots. The machine keeps only a
+read-only token bound to its own host. No `sudo` is involved;
 for boot-without-login run `sudo loginctl enable-linger $USER` once (or pass
 `--linger`). After this point the server is optional: the client keeps
 forwarding from its cache while the control plane is down.

@@ -99,10 +99,9 @@ const dict = {
     connectMachine: "Connect machine",
     hideConnectMachine: "Hide command",
     connectMachineHint:
-      "Mints a bootstrap token and prints one command for the machine behind NAT. During setup the machine generates its key locally, creates a host named after itself, exchanges the bootstrap token for a read-only runtime token bound to that host, and installs a systemd user service — no root.",
-    generateCommand: "Generate command",
-    tokenShownOnce:
-      "The bootstrap token is shown once. Setup stores only a read-only, host-bound runtime token on the machine, so you can revoke this bootstrap token under Tokens as soon as setup finishes.",
+      "One command for the machine behind NAT. Setup prints a short code, you approve it in Authentik on any device, and the machine generates its key locally, creates a host named after itself and installs a systemd user service — no root, no token to copy.",
+    connectMachineDeviceFlow:
+      "The machine stores only a read-only token bound to its own host. Sign-in uses the dyatel-cli device flow, so no secret is ever shown in this panel.",
     downloadConfig: "Download config",
     consumerBringUpTitle: "Consumer bring-up instructions",
     publicEndpoint: "Public endpoint",
@@ -239,10 +238,9 @@ const dict = {
     connectMachine: "Подключить машину",
     hideConnectMachine: "Скрыть команду",
     connectMachineHint:
-      "Выпускает bootstrap-токен и печатает одну команду для машины за NAT. При setup машина сама генерирует ключ, создаёт хост с именем машины, обменивает bootstrap-токен на read-only runtime-токен, привязанный к этому хосту, и ставит systemd user-сервис — без root.",
-    generateCommand: "Сгенерировать команду",
-    tokenShownOnce:
-      "Bootstrap-токен показывается один раз. На машине сохраняется только read-only runtime-токен, привязанный к её хосту, поэтому bootstrap-токен можно отозвать в разделе «Токены» сразу после setup.",
+      "Одна команда для машины за NAT. Setup печатает короткий код, вы подтверждаете его в Authentik с любого устройства, а машина сама генерирует ключ, создаёт хост с именем машины и ставит systemd user-сервис — без root и без копирования токена.",
+    connectMachineDeviceFlow:
+      "На машине сохраняется только read-only токен, привязанный к её хосту. Вход идёт через device flow клиента dyatel-cli, поэтому в панели не показывается никаких секретов.",
     downloadConfig: "Скачать конфиг",
     consumerBringUpTitle: "Инструкция для потребителя",
     publicEndpoint: "Публичный endpoint",

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.11.0] - 2026-11-29
+
+### Added
+- **Device sign-in for `dyatelctl setup`**: with no `--token`, setup runs the
+  OIDC device grant (RFC 8628) against the public `dyatel-cli` client, prints a
+  short code and waits for approval in Authentik. Only the short-lived OIDC
+  access token is held; the machine still stores just the `host_read` runtime
+  token. `--token`/`DYATEL_TOKEN` keeps the non-interactive path.
+- `GET /api/v1/auth/info` (public): `{issuer, client_id, scopes}` for the
+  device grant; answers `404` when no device client is configured, so older
+  deployments and the PAT flow are unaffected.
+- `DYATEL_OIDC_ISSUER` / `DYATEL_OIDC_CLI_CLIENT_ID` configuration, rendered
+  by the Ansible role.
+- Panel "Connect machine" now prints a single command with no token and
+  explains the device-code approval; nothing secret is shown.
+- Device-grant HTTP prefers IPv4 and retries discovery: a dual-stack provider
+  whose AAAA address stalls TLS no longer breaks sign-in.
+
 ## [v2.10.0] - 2026-11-29
 
 ### Added

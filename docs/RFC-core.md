@@ -336,14 +336,35 @@ work **without root** (a personal laptop often has no `sudo`):
 3. pull the rendered config and the forwards into the v2.8.0 cache;
 4. prove the tunnel handshakes (`Runner.WaitHandshake`; a warning instead of a
    failure, because the proxer may still be reconciling);
-5. exchange the bootstrap PAT for a `host_read` token bound to this host
-   (§3.2) and write **only** that to `~/.config/dyatel/env` (`0600`); a token
-   already scoped to the same host is reused, so re-running `setup` is
-   idempotent. The bootstrap PAT is never persisted and may be revoked in the
-   panel afterwards;
-6. install `~/.config/systemd/user/dyatel-up@.service`, enabled and restarted
+5. obtain a credential: `--token`/`DYATEL_TOKEN` is used as-is, otherwise
+   `setup` runs the OIDC device grant (§3.4e) and holds only the short-lived
+   access token;
+6. narrow it to a `host_read` token bound to this host (§3.2) and write
+   **only** that to `~/.config/dyatel/env` (`0600`); a token already scoped to
+   the same host is reused, so re-running `setup` is idempotent. A bootstrap
+   PAT is never persisted and may be revoked in the panel afterwards;
+7. install `~/.config/systemd/user/dyatel-up@.service`, enabled and restarted
    with `systemctl --user`. The unit runs `up <host>`, so it resolves the host
    from the cache when the API is down.
+
+### 3.4e device sign-in (`GET /auth/info`, RFC 8628)
+
+A machine with no browser should not need a PAT copied from the panel. The
+core advertises `{issuer, client_id, scopes}` from a **public** OAuth2 client
+`dyatel-cli` whose only grant is
+`urn:ietf:params:oauth:grant-type:device_code`; the CLI discovers the device
+and token endpoints from `{issuer}/.well-known/openid-configuration`, prints
+`verification_uri` and `user_code`, and polls the token endpoint honouring
+`interval`, `authorization_pending`, `slow_down`, `expired_token` and
+`access_denied`.
+
+The OIDC access token authenticates §3.2 like any other bearer; it is
+short-lived and never written to disk. If the deployment has no device client
+`/auth/info` answers `404` and the CLI tells the operator to pass `--token`, so
+the PAT path never regresses. Authentik needs a `Stage Configuration` flow
+linked as the default brand's `flow_device_code`; no stages are bound because
+Authentik appends the code-entry stage and then runs the provider's
+authorization flow.
 
 Autostart before login needs one `loginctl enable-linger`; `--linger` performs
 it via `sudo`, otherwise the command prints the hint and continues. Offline
@@ -464,6 +485,7 @@ POST   /api/v1/tokens                  # {label, scope?(full|host_read), host_id
 GET    /api/v1/tokens                  # list (metadata only, incl. scope/host_id)
 DELETE /api/v1/tokens/{id}             # revoke (not rotate)
 GET    /api/v1/me                      # identity + scope + host_id of the credential
+GET    /api/v1/auth/info               # PUBLIC: {issuer, client_id, scopes} for device sign-in
 
 GET    /api/v1/events?limit=           # own audit trail; admins see all
 

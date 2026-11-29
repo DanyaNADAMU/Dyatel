@@ -47,8 +47,13 @@ The installer and `setup` fold the whole client checklist into one command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
-  | sh -s -- --api https://dyatel.<domain> --token dyatel_…   # PAT from the panel
+  | sh -s -- --api https://dyatel.<domain>
 ```
+
+No token to copy: `setup` prints a short code, you approve it in Authentik on
+a phone or another browser (OIDC device grant, RFC 8628), and the machine
+stores only a read-only token for its own host. For scripts, `--token
+dyatel_…` still works and skips the prompt.
 
 It downloads the signed release and verifies `SHA256SUMS`, generates the BYOK
 keypair in `~/.config/dyatel/keys/<host>.key` (`0600`), creates a host named
@@ -65,9 +70,10 @@ forwards, proves the tunnel handshake, and installs
 - No control plane at all: `--config <exported.conf>` and no token.
 - No service (just keys, cache and config): `--no-service`.
 
-`setup` exchanges the bootstrap PAT for a **host_read** token bound to the new
-host and stores only that in `~/.config/dyatel/env` (`0600`); the bootstrap
-token is never written to disk and can be revoked in the panel right after.
+`setup` narrows whatever signed it in — a bootstrap PAT or the short-lived
+OIDC access token — into a **host_read** token bound to the new host and
+stores only that in `~/.config/dyatel/env` (`0600`). A PAT is never written to
+disk and can be revoked in the panel right after.
 The runtime token can read just that host's config and forwards — no
 mutations, no DNS, no other hosts — so a stolen laptop credential is not an
 account takeover. Re-running `setup` with the same scoped token reuses it.

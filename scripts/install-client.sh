@@ -14,6 +14,10 @@
 #   --bin-dir DIR      install directory (default: $HOME/.local/bin)
 #   --no-setup         install only; do not run `dyatelctl setup`
 #
+# Without --token, `setup` signs in through Authentik's device grant: it
+# prints a short code that is approved on another device. Only a read-only
+# token bound to that machine's host ends up on disk.
+#
 # Re-running is the documented update path: the binary is replaced atomically
 # after the release checksum is verified.
 
@@ -36,8 +40,10 @@ Dyatel client installer (Linux amd64/arm64, no root)
   --binary PATH      install a local binary instead of downloading
   --bin-dir DIR      install directory (default: $HOME/.local/bin)
   --no-setup         install only
+Without --token, setup prints a code and waits for approval in Authentik.
 Anything else is passed to `dyatelctl setup`, for example:
-  -- --api https://dyatel.example.com --token dyatel_...
+  -- --api https://dyatel.example.com
+  -- --api https://dyatel.example.com --token dyatel_...   (non-interactive)
 USAGE
     exit 0
 }
@@ -145,7 +151,7 @@ case ":$PATH:" in
 esac
 
 if [ "$RUN_SETUP" -eq 0 ] || [ $# -eq 0 ]; then
-    log "next: dyatelctl setup --api https://<server> --token dyatel_...   (or --config FILE)"
+    log "next: dyatelctl setup --api https://<server>   (signs in with a device code; or --token/--config)"
     exit 0
 fi
 

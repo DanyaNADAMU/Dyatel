@@ -38,47 +38,68 @@ func New(cfg *config.Config, st *store.Store, rc *reconcile.Reconciler) *Server 
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(s.authMW)
-		// Scope guard sits directly after authentication: a host_read token
-		// must be rejected before any handler can act on a broader path.
-		r.Use(s.hostScopeMW)
-		r.Get("/me", s.me)
-		r.Get("/status", s.status)
-		r.Post("/reconcile", s.triggerReconcile)
-		r.Get("/users", s.listUsers)
-		r.Get("/events", s.listEvents)
-		r.Route("/tokens", func(r chi.Router) {
-			r.Post("/", s.createToken)
-			r.Get("/", s.listTokens)
-			r.Delete("/{id}", s.revokeToken)
-		})
-		r.Route("/hosts", func(r chi.Router) {
-			r.Post("/", s.createHost)
-			r.Get("/", s.listHosts)
-			r.Route("/{id}", func(r chi.Router) {
-				r.Get("/", s.getHost)
-				r.Patch("/", s.patchHost)
-				r.Delete("/", s.deleteHost)
-				r.Post("/consumer-key", s.registerConsumerKey)
-				r.Post("/state", s.setState)
-				r.Get("/config/client", s.clientConfig)
-				r.Get("/config/consumer", s.consumerConfig)
-				r.Get("/dns", s.listHostDNS)
-				r.Post("/dns", s.upsertHostDNS)
-				r.Delete("/dns", s.deleteHostDNS)
-				r.Route("/forwards", func(r chi.Router) {
-					r.Post("/", s.createForward)
-					r.Get("/", s.listForwards)
-					r.Delete("/{fid}", s.deleteForward)
+		// Public on purpose: the CLI needs the issuer before it has any
+		// credential at all. It leaks only the public client id and issuer.
+		r.Get("/auth/info", s.authInfo)
+		r.Group(func(r chi.Router) {
+			r.Use(s.authMW)
+			// Scope guard sits directly after authentication: a host_read token
+			// must be rejected before any handler can act on a broader path.
+			r.Use(s.hostScopeMW)
+			r.Get("/me", s.me)
+			r.Get("/status", s.status)
+			r.Post("/reconcile", s.triggerReconcile)
+			r.Get("/users", s.listUsers)
+			r.Get("/events", s.listEvents)
+			r.Route("/tokens", func(r chi.Router) {
+				r.Post("/", s.createToken)
+				r.Get("/", s.listTokens)
+				r.Delete("/{id}", s.revokeToken)
+			})
+			r.Route("/hosts", func(r chi.Router) {
+				r.Post("/", s.createHost)
+				r.Get("/", s.listHosts)
+				r.Route("/{id}", func(r chi.Router) {
+					r.Get("/", s.getHost)
+					r.Patch("/", s.patchHost)
+					r.Delete("/", s.deleteHost)
+					r.Post("/consumer-key", s.registerConsumerKey)
+					r.Post("/state", s.setState)
+					r.Get("/config/client", s.clientConfig)
+					r.Get("/config/consumer", s.consumerConfig)
+					r.Get("/dns", s.listHostDNS)
+					r.Post("/dns", s.upsertHostDNS)
+					r.Delete("/dns", s.deleteHostDNS)
+					r.Route("/forwards", func(r chi.Router) {
+						r.Post("/", s.createForward)
+						r.Get("/", s.listForwards)
+						r.Delete("/{fid}", s.deleteForward)
+					})
 				})
 			})
-		})
-		r.Route("/forwards/{fid}", func(r chi.Router) {
-			r.Post("/dns", s.upsertForwardDNS)
-			r.Delete("/dns", s.deleteForwardDNS)
+			r.Route("/forwards/{fid}", func(r chi.Router) {
+				r.Post("/dns", s.upsertForwardDNS)
+				r.Delete("/dns", s.deleteForwardDNS)
+			})
 		})
 	})
 	return r
+}
+
+// authInfo advertises the device-grant sign-in. Unauthenticated by design: a
+// machine with no credential must be able to learn where to get one. A
+// deployment without a device client answers 404 and the CLI falls back to
+// --token, so this never weakens an older setup.
+func (s *Server) authInfo(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.OIDCIssuer == "" || s.cfg.OIDCCLIClientID == "" {
+		http.Error(w, "device sign-in is not configured; pass --token with a PAT", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"issuer":    s.cfg.OIDCIssuer,
+		"client_id": s.cfg.OIDCCLIClientID,
+		"scopes":    "openid email profile",
+	})
 }
 
 func (s *Server) authMW(next http.Handler) http.Handler {
