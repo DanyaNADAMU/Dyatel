@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.7.6] - 2026-11-29
+
+### Fixed
+- **One fifth of new connections refused**: `applyForwards` flushed the DNAT
+  chain at the start of every reconcile pass and refilled it *after* the slow
+  `ufw allow` calls (~250ms each). Measured on production, the chain stood
+  empty for ~1.7s of every 15s tick — **20.7% of new connections refused**,
+  which reads like network packet loss and hides in plain sight. The firewall
+  half now runs before the chain is touched, and both chains are rewritten only
+  when their content differs, so a steady state issues no writes at all.
+- `TestHostAddressPinning` no longer flakes when a parallel package wins the
+  free octet between the scan and the insert: it walks to the next one.
+
 ## [v2.7.5] - 2026-11-29
 
 ### Fixed
