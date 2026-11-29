@@ -3,8 +3,8 @@
 [![Bitcoin Timestamped](https://img.shields.io/badge/OpenTimestamps-Anchored-blue.svg)](https://opentimestamps.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
-> **High-Performance Multi-Transport Game Proxy & NAT Traversal Suite**  
-> Drill through residential CGNAT walls and expose your self-hosted game servers to the world with enterprise DDoS masking and zero latency overhead.
+> **Multi-transport game proxy & NAT traversal control plane**  
+> Drill through residential CGNAT walls and expose your self-hosted game servers to the world through a public gateway, with an obfuscated transport that survives DPI and a low-latency L4 data path.
 
 ---
 
@@ -34,84 +34,122 @@ Hosting dedicated game servers (such as **Minecraft**, Palworld, Rust, or Valhei
 └──────────────────────────┬─────────────────────────────┘
                            │
        =========================================
-       Encrypted Tunnel (Selected Transport)
-         • WireGuard: UDP 51820 (Maximum FPS/Low RTT)
-         • AmneziaWG: UDP 51821 (Obfuscated DPI Evasion)
-         • Xray gRPC: TCP 443   (Real TLS Masquerading)
+       Encrypted Tunnel (one transport per host)
+         - AmneziaWG: UDP 51900-51999 (default, DPI-resistant)
+         - WireGuard: UDP 51820-51899 (plain, lowest overhead)
        =========================================
                            │
                            ▼
 ┌────────────────────────────────────────────────────────┐
-│               DYATEL CLIENT NODE                       │
+│               DYATEL CLIENT MACHINE                    │
 │   - Self-Hosted Machine behind Residential NAT         │
-│   - Single-Command Installation (amneziawg-go userspace│
-│   - Local UFW Firewall (Game port accessible ONLY      │
-│     via tunnel, isolated from home Wi-Fi & LAN)        │
-│   - Game Server Listening on 127.0.0.1:25565           │
+│   - `dyatelctl up` runs the tunnel in user space       │
+│     (amneziawg-go + gVisor stack): no root, no TUN     │
+│     device, no firewall edits                          │
+│   - Forwards are bridged to 127.0.0.1:25565            │
+│   - Optional root path: wg-quick / awg-quick           │
 └────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🚀 Quickstart in 60 Seconds
+## 🚀 Quickstart
 
-### Step 1: On Your Public Gateway (VPS)
-Run the one-click installer to configure the ingress gateway:
+The control plane is the product: one daemon per proxer keeps Postgres, the
+firewall, NAT and DNS in sync, and you drive it from the panel or `dyatelctl`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/danyanadamu/Dyatel/main/scripts/install.sh | sudo bash -s -- --role gateway
-```
-
-The installer configures forwarding, sets up firewall rules, and outputs your **Gateway Public Key** and **Join Command**.
-
-### Step 2: On Your Home Game Server
-Run the installer in node mode with the gateway credentials:
+### Step 1: Bring up the control plane
+On the machine that will hold Postgres and the panel — from an `Infra` checkout,
+where the vault already has the secrets:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/danyanadamu/Dyatel/main/scripts/install.sh | sudo bash -s -- \
-    --role node \
-    --endpoint "<GATEWAY_IP>:51820" \
-    --server-key "<GATEWAY_PUBLIC_KEY>"
+cd Infra
+ansible-playbook playbooks/dyatel.yml -i inventory/dyatel/production.yml
 ```
 
-### Step 3: Start Playing!
-Configure your Minecraft `server.properties`:
-```properties
-server-port=25565
-server-ip=0.0.0.0
+### Step 2: Open the panel
+`https://dyatel.<domain>` — sign in through Authentik (or the single
+break-glass admin), then mint a personal access token under **Tokens**.
+
+### Step 3: Attach your machine (BYOK, no root needed)
+On the home machine behind NAT, generate your keypair locally and keep the
+private half there — the daemon only ever sees the public key:
+
+```bash
+export DYATEL_API=https://dyatel.<domain> DYATEL_TOKEN=dyatel_…   # minted in step 2
+wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key
+dyatelctl hosts create --name my-mc --wg-pubkey "$(wg pubkey < ~/.config/dyatel.key)"
+dyatelctl up <host-id> --key ~/.config/dyatel.key                   # user-space tunnel, no sudo
 ```
-Share your gateway address (`play.example.com` or `GATEWAY_IP`) with players. They join directly through the standard game client!
+
+For an invited **consumer** the same `up` runs with `--side consumer`: it
+publishes the forwarded ports on the consumer's own machine and dials them
+across the tunnel.
+
+### Step 4: Publish a port
+```bash
+dyatelctl forwards create <host-id> --public-port 25565 --target-port 25565 --proto tcp --label minecraft
+dyatelctl forwards dns set <forward-id> mc1.<domain>   # optional A/AAAA on the Cloudflare zone
+```
+
+Players now connect to `<proxer-ip>:25565` or `mc1.<domain>` with the stock
+game client — no mods, no VPN. Point the game at `127.0.0.1` (or
+`server-ip=0.0.0.0` in `server.properties`) and let `dyatelctl up` bridge it.
+
+### Standalone installer (legacy v1)
+
+`scripts/install.sh` still exists for a single gateway ↔ single node pair
+configured by hand, with no database, no panel, no CLI and no DNS management:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install.sh | sudo bash -s -- --role gateway
+```
+
+It is the pre-v2 path. Use it only when you cannot run the control plane;
+everything above (multiple hosts, forwards, DNS, audit, drift healing) needs
+the daemon.
 
 ---
 
 ## 🧩 Modularity & Pluggability
 
-Dyatel is designed with strict modularity. Transports operate as pluggable modules that can run all-in-one or distributed across different servers:
+Transports are pluggable modules. A **host** (the machine behind NAT) picks
+exactly one, and gets its own public listen port from the daemon's pool:
 
-| Transport Module | Default Port | Protocol | Best For |
+| Transport Module | Port | Protocol | Best For |
 | :--- | :--- | :--- | :--- |
-| **WireGuard** | `51820/udp` | UDP | Maximum throughput, lowest possible tick latency. |
-| **AmneziaWG** | `51821/udp` | Obfuscated UDP | Bypassing DPI / TSPU handshake blocking using junk packets (`Jc`) & magic headers (`H1-H4`). |
-| **Xray Reverse** | `443/tcp` | gRPC over TLS 1.3 | Ultimate censorship evasion when UDP is severely throttled. Masquerades as valid HTTPS web traffic. |
+| **AmneziaWG** (default) | `51900–51999/udp` | Obfuscated UDP | Bypassing DPI / TSPU handshake blocking using junk packets (`Jc`) & magic headers (`H1–H4`). Default because plain WG UDP is filtered on several RU routes. |
+| **WireGuard** | `51820–51899/udp` | UDP | Maximum throughput, lowest possible tick latency — on routes that do not filter plain WG. |
+| **Xray VLESS** | not selectable yet | VLESS over TLS | Roadmap: the proxer-side renderer and `dyatelctl gen xray` exist, but a host cannot choose it yet — `hosts create`, `dyatelctl up` and the panel do not offer it. |
+
+AmneziaWG and WireGuard are end-to-end proven on staging and production. The
+Xray row is a roadmap note, not a supported setup today.
 
 ---
 
 ## 🛠️ Ansible Deployment
 
-For automated homelab and infrastructure-as-code orchestration, Dyatel provides production-grade Ansible roles:
+**Managed (recommended):** `Infra/playbooks/dyatel.yml` deploys `dyatel-core`
+and the panel through the shared infra roles, with secrets taken from the
+vault and a rollback path. That is what step 1 above runs.
+
+**Standalone roles** for a proxer you operate yourself:
+
+| Playbook | What it installs |
+| :--- | :--- |
+| `ansible/playbooks/core.yml` | `dyatel-core` binary, systemd unit, env file, unit drop-ins |
+| `ansible/playbooks/panel.yml` | panel bundle + nginx vhost + API proxy |
+| `ansible/playbooks/site.yml` | the **legacy v1** gateway + node pair (`dyatel_gateway` / `dyatel_node`, frozen) |
 
 ```bash
 cd ansible
-cp inventory.example.ini inventory.ini
-ansible-playbook playbooks/site.yml
+cp inventory.example.yml inventory.yml
+ansible-playbook playbooks/core.yml -i inventory.yml    # playbooks/panel.yml for the panel
 ```
 
-### Feature Flags:
-```yaml
-dyatel_gateway_enable_wireguard: true
-dyatel_gateway_enable_amneziawg: true
-dyatel_gateway_game_port: 25565
-```
+The roles are deliberately thin: packages, units, directories and env files.
+Peers, per-host listen ports, UFW rules, NAT chains and DNS are runtime state
+owned by `dyatel-core` — never Jinja templates.
 
 ---
 
