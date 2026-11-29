@@ -407,6 +407,76 @@ func (ul *udpListener) closeSessions() {
 	}
 }
 
+// LastHandshake reports the peer's most recent successful handshake; the zero
+// time means the tunnel has not come up yet.
+func (r *Runner) LastHandshake() (time.Time, error) {
+	uapi, err := r.dev.IpcGet()
+	if err != nil {
+		return time.Time{}, err
+	}
+	sawPeer := false
+	for _, line := range strings.Split(uapi, "\n") {
+		if strings.HasPrefix(line, "public_key=") {
+			sawPeer = true
+			continue
+		}
+		v, ok := strings.CutPrefix(line, "last_handshake_time_sec=")
+		if !ok || !sawPeer {
+			continue
+		}
+		sec, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("bad handshake timestamp %q", v)
+		}
+		if sec <= 0 {
+			return time.Time{}, nil
+		}
+		return time.Unix(sec, 0), nil
+	}
+	if !sawPeer {
+		return time.Time{}, errors.New("device config has no peer")
+	}
+	return time.Time{}, nil
+}
+
+// WaitHandshake blocks until the tunnel completes its first handshake, the
+// timeout expires, or ctx is cancelled. An idle device sends nothing, so it is
+// nudged with a connect attempt to the peer's first allowed address: the SYN
+// triggers the handshake even when the proxer serves nothing on that port.
+func (r *Runner) WaitHandshake(ctx context.Context, timeout time.Duration) error {
+	if t, err := r.LastHandshake(); err == nil && !t.IsZero() {
+		return nil
+	}
+	r.mu.Lock()
+	allowed := append([]string(nil), r.cfg.AllowedIPs...)
+	r.mu.Unlock()
+	if len(allowed) > 0 {
+		host, _, _ := strings.Cut(allowed[0], "/")
+		go func() {
+			c, err := r.DialTCP(ctx, net.JoinHostPort(host, "9"))
+			if err == nil {
+				_ = c.Close()
+			}
+		}()
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("no handshake within %s", timeout)
+		case <-tick.C:
+			if t, err := r.LastHandshake(); err == nil && !t.IsZero() {
+				return nil
+			}
+		}
+	}
+}
+
 // Close tears the device down; forwards die with it.
 func (r *Runner) Close() error {
 	r.mu.Lock()

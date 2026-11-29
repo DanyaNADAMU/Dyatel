@@ -7,10 +7,10 @@
 #
 # Usage:
 #   Gateway Setup (VPS):
-#     sudo ./install.sh --role gateway [options]
+#     sudo ./install-legacy.sh --role gateway [options]
 #
 #   Node Setup (Home Server):
-#     sudo ./install.sh --role node --endpoint <gateway:port> --server-key <pubkey>
+#     sudo ./install-legacy.sh --role node --endpoint <gateway:port> --server-key <pubkey>
 #
 # Options:
 #   --role <gateway|node>       Target host role (mandatory)
@@ -45,6 +45,7 @@ AWG_NODE_IPV6="fd00:37::2/64"
 
 ENDPOINT=""
 SERVER_KEY=""
+# shellcheck disable=SC2034  # kept for the documented legacy flags
 CLIENT_KEY=""
 KEEP_ALIVE=25
 
@@ -85,6 +86,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --client-key)
+            # shellcheck disable=SC2034  # accepted for scripted parity; unused by design
             CLIENT_KEY="$2"
             shift 2
             ;;
@@ -212,7 +214,7 @@ Game Ingress Port:  ${BOLD}${GAME_PORT}/tcp${NC}
 
 To connect your game server node, execute this command on your home server:
 
-  ${BLUE}curl -fsSL https://.../install.sh | sudo bash -s -- \\
+  ${BLUE}curl -fsSL https://.../install-legacy.sh | sudo bash -s -- \\
       --role node --mode ${MODE} --endpoint ${PUBLIC_IP}:${PORT} --server-key "${GW_PUB_KEY}"${NC}
 
 After your client runs, register their public key on this gateway:

@@ -181,6 +181,13 @@ jobs:
           cache: 'npm'
           cache-dependency-path: web/package-lock.json
 
+      - name: ShellCheck the installers
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck scripts/install-client.sh scripts/install-legacy.sh
+
       - name: Build release artifacts
         env:
           TAG: ${{ inputs.tag || github.ref_name }}

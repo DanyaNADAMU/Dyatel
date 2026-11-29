@@ -71,20 +71,24 @@ ansible-playbook playbooks/dyatel.yml -i inventory/dyatel/production.yml
 `https://dyatel.<domain>` — sign in through Authentik (or the single
 break-glass admin), then mint a personal access token under **Tokens**.
 
-### Step 3: Attach your machine (BYOK, no root needed)
-On the home machine behind NAT, generate your keypair locally and keep the
-private half there — the daemon only ever sees the public key:
+### Step 3: Attach your machine (one command, no root)
+On the home machine behind NAT — mint a PAT in step 2 and paste it here:
 
 ```bash
-export DYATEL_API=https://dyatel.<domain> DYATEL_TOKEN=dyatel_…   # minted in step 2
-wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key
-dyatelctl hosts create --name my-mc --wg-pubkey "$(wg pubkey < ~/.config/dyatel.key)"
-dyatelctl up <host-id> --key ~/.config/dyatel.key                   # user-space tunnel, no sudo
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \
+  | sh -s -- --api https://dyatel.<domain> --token dyatel_…
 ```
 
-For an invited **consumer** the same `up` runs with `--side consumer`: it
-publishes the forwarded ports on the consumer's own machine and dials them
-across the tunnel.
+The installer downloads the signed release, verifies `SHA256SUMS`, generates
+the BYOK keypair locally, creates a host named after the machine, caches the
+config and forwards, proves the handshake and installs a systemd **user**
+service (`dyatel-up@<host>`) that survives reboots. No `sudo` is involved;
+for boot-without-login run `sudo loginctl enable-linger $USER` once (or pass
+`--linger`). After this point the server is optional: the client keeps
+forwarding from its cache while the control plane is down.
+
+For an invited **consumer** the same setup runs with
+`--host <name> --side consumer` once its key is registered.
 
 ### Step 4: Publish a port
 ```bash
@@ -98,11 +102,11 @@ game client — no mods, no VPN. Point the game at `127.0.0.1` (or
 
 ### Standalone installer (legacy v1)
 
-`scripts/install.sh` still exists for a single gateway ↔ single node pair
+`scripts/install-legacy.sh` still exists for a single gateway ↔ single node pair
 configured by hand, with no database, no panel, no CLI and no DNS management:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install.sh | sudo bash -s -- --role gateway
+curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-legacy.sh | sudo bash -s -- --role gateway
 ```
 
 It is the pre-v2 path. Use it only when you cannot run the control plane;

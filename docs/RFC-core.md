@@ -312,6 +312,31 @@ at all: `dyatelctl hosts export <id>` (§4→5 quater) writes one file with the
 config and the `# dyatel-forward:` directives, and `dyatelctl up --config`
 runs it forever without a token, a daemon or an API.
 
+### 3.4d one-command client bring-up (`dyatelctl setup`)
+
+`dyatelctl setup` is the client-side accumulation of §3.4b/§3.4c, and it must
+work **without root** (a personal laptop often has no `sudo`):
+
+1. generate the BYOK keypair into `~/.config/dyatel/keys/<host>.key` (`0600`,
+   `wireguard.GenerateKeypair`; no `wg`/`awg` CLI is required), or load it;
+2. reuse the host matching that public key, or create one named after the
+   machine (`[a-z0-9-]`, truncated so the `awd-`/`wgd-` interface stays within
+   the kernel's 15-character namespace);
+3. pull the rendered config and the forwards into the v2.8.0 cache;
+4. prove the tunnel handshakes (`Runner.WaitHandshake`; a warning instead of a
+   failure, because the proxer may still be reconciling);
+5. write the credentials to `~/.config/dyatel/env` (`0600`) and install
+   `~/.config/systemd/user/dyatel-up@.service`, enabled and restarted with
+   `systemctl --user`. The unit runs `up <host>`, so it resolves the host from
+   the cache when the API is down.
+
+Autostart before login needs one `loginctl enable-linger`; `--linger` performs
+it via `sudo`, otherwise the command prints the hint and continues. Offline
+mode (`--config FILE`) installs a concrete `dyatel-up-<name>.service` that
+runs `up --config`, with no API at all. `scripts/install-client.sh` downloads
+the signed release, verifies `SHA256SUMS`, installs the binary under
+`~/.local/bin` and runs `setup` with the remaining arguments.
+
 ### 3.5 dns_records
 
 | column | type | notes |

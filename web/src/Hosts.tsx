@@ -17,14 +17,17 @@ export default function Hosts({ me }: { me: Me }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-medium">{t.hostsTitle}</h2>
-        <button
-          className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 text-sm font-medium hover:opacity-90"
-          onClick={() => setCreating(true)}
-        >
-          {t.addHost}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <ConnectMachine />
+          <button
+            className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 text-sm font-medium hover:opacity-90"
+            onClick={() => setCreating(true)}
+          >
+            {t.addHost}
+          </button>
+        </div>
       </div>
       {hosts.data.length === 0 && <p className="opacity-60 text-sm">{t.noHosts}</p>}
       {hosts.data.map((h) => (
@@ -155,6 +158,9 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
           cacheKey={["config", "client", host.id]}
           load={() => api.clientConfig(host.id)}
           label={t.roleClient}
+          hostId={host.id}
+          hostName={host.name}
+          side="client"
         />
       )}
       {showConsumer && (
@@ -162,6 +168,9 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
           cacheKey={["config", "consumer", host.id]}
           load={() => api.consumerConfig(host.id)}
           label={t.roleConsumer}
+          hostId={host.id}
+          hostName={host.name}
+          side="consumer"
         />
       )}
       {r === "client" && <Onboarding host={host} side="client" />}
@@ -220,13 +229,33 @@ function ConfigBlock({
   cacheKey,
   load,
   label,
+  hostId,
+  hostName,
+  side,
 }: {
   cacheKey: string[];
   load: () => Promise<string>;
   label: string;
+  hostId: string;
+  hostName: string;
+  side: "client" | "consumer";
 }) {
   const { t } = useI18n();
   const q = useQuery({ queryKey: cacheKey, queryFn: load, staleTime: 0 });
+  const fwds = useQuery({ queryKey: ["forwards", hostId], queryFn: () => api.forwards(hostId) });
+  const download = () => {
+    if (!q.data) return;
+    const directives = [...(fwds.data ?? [])]
+      .sort((a, b) => a.target_port - b.target_port || a.proto.localeCompare(b.proto))
+      .map((f) => `# dyatel-forward: ${f.target_port}/${f.proto}`);
+    const body = ["# dyatel-config: v1", ...directives, "", q.data].join("\n");
+    const url = URL.createObjectURL(new Blob([body], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${hostName}-${side}.conf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   return (
     <div className="space-y-2">
       <p className="text-xs opacity-60">
@@ -236,13 +265,77 @@ function ConfigBlock({
       {q.isError && <p className="text-xs text-red-600">{String(q.error.message)}</p>}
       {q.data && (
         <div className="relative">
-          <button
-            className="absolute right-2 top-2 text-xs rounded bg-zinc-800 text-zinc-200 px-2 py-1 hover:bg-zinc-700"
-            onClick={() => void navigator.clipboard.writeText(q.data)}
-          >
-            {t.copy}
-          </button>
+          <div className="absolute right-2 top-2 flex gap-1">
+            <button
+              className="text-xs rounded bg-zinc-800 text-zinc-200 px-2 py-1 hover:bg-zinc-700"
+              onClick={download}
+            >
+              {t.downloadConfig}
+            </button>
+            <button
+              className="text-xs rounded bg-zinc-800 text-zinc-200 px-2 py-1 hover:bg-zinc-700"
+              onClick={() => void navigator.clipboard.writeText(q.data)}
+            >
+              {t.copy}
+            </button>
+          </div>
           <pre className="code">{q.data}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ConnectMachine mints a PAT and prints the one command a fresh machine runs.
+// The command has no --host: `setup` creates a host named after that machine,
+// which keeps BYOK honest (the key is generated there, never here).
+function ConnectMachine() {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const mint = useMutation({ mutationFn: () => api.createToken("machine-setup") });
+  const secret = mint.data?.token ?? "";
+  const command = `curl -fsSL https://raw.githubusercontent.com/DanyaNADAMU/Dyatel/main/scripts/install-client.sh \\\n  | sh -s -- --api ${location.origin} --token ${secret || "<PAT>"}`;
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard.writeText(command);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div className="text-sm">
+      <button
+        className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3.5 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? t.hideConnectMachine : t.connectMachine}
+      </button>
+      {open && (
+        <div className="mt-2 w-full space-y-2 rounded-lg border border-zinc-300 dark:border-zinc-700 p-3">
+          <p className="text-xs opacity-70">{t.connectMachineHint}</p>
+          {!secret && (
+            <button
+              className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+              disabled={mint.isPending}
+              onClick={() => mint.mutate()}
+            >
+              {mint.isPending ? t.rendering : t.generateCommand}
+            </button>
+          )}
+          {mint.isError && <p className="text-xs text-red-600">{String(mint.error.message)}</p>}
+          {secret && (
+            <>
+              <div className="relative">
+                <button
+                  className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
+                  onClick={copy}
+                >
+                  {copied ? t.copied : t.copy}
+                </button>
+                <pre className="code">{command}</pre>
+              </div>
+              <p className="text-xs text-amber-700 dark:text-amber-400">{t.tokenShownOnce}</p>
+            </>
+          )}
         </div>
       )}
     </div>
