@@ -14,6 +14,7 @@ import (
 // TestUpOfflineModeAcceptsNoHostID guards the Tier-0 contract: `up --config`
 // must run without a HOSTID, while managed mode still demands one.
 func TestUpOfflineModeAcceptsNoHostID(t *testing.T) {
+	resetUpFlags()
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "key")
 	// The private key is any 32-byte base64 value; nothing is dialled here.

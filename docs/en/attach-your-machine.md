@@ -110,12 +110,41 @@ For an invited **consumer** the key is registered first:
 `dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < key)"`,
 then the same `up` command runs; the daemon serves `/config/consumer`.
 
-`up` pulls the rendered config, re-syncs the published forwards every 15s and
-keeps the tunnel alive on its own; forwards are bridged to `127.0.0.1:<target>`
-(change with `--target-host`). Both transports are supported — AmneziaWG is
-the default, `--endpoint` overrides the proxer address if your local DNS hands
-out fake IPs. Offline/Tier-0 mode consumes a file: `dyatelctl up --config
-file.conf --forward 25565/tcp --key ~/.config/dyatel.key`.
+`up` pulls the rendered config, re-syncs the published **config and forwards**
+every 15s and keeps the tunnel alive on its own; forwards are bridged to
+`127.0.0.1:<target>` (change with `--target-host`). Both transports are
+supported — AmneziaWG is the default, `--endpoint` overrides the proxer address
+if your local DNS hands out fake IPs.
+
+The control plane is a convenience, not a dependency. `up` caches the config
+and the last known forward set under `~/.config/dyatel/` and
+`~/.local/state/dyatel/` (both `0600`), and after a reboot with the server
+down it starts from that cache, keeps forwarding and reconnects by itself.
+A config change made in the panel (endpoint, keepalive, PSK, AWG knobs) is
+applied to the running tunnel without a restart; only a tunnel address change
+restarts the in-process device.
+
+### 1.3b One-file export (Tier 0, no server at all)
+
+To detach a machine from the control plane completely, export everything into
+one file:
+
+```bash
+dyatelctl hosts export <host-id> --out dyatel.conf            # from the daemon
+dyatelctl hosts export <host-id> --offline --out dyatel.conf  # from the cache
+dyatelctl hosts export <host-id> --with-key ~/.config/dyatel.key --out dyatel.conf
+```
+
+The file carries the tunnel parameters plus `# dyatel-forward: <port>/<proto>`
+comments. Bring it up with no token, no daemon and no flags:
+
+```bash
+dyatelctl up --config dyatel.conf --key ~/.config/dyatel.key
+```
+
+Forwards published later are not in a frozen file — use managed mode (or
+re-export) when you want them to follow the panel. Offline mode also accepts
+extra `--forward PORT[/tcp|/udp]` flags.
 
 ### 1.4 Bring the tunnel up
 
@@ -238,4 +267,5 @@ dyatelctl tokens list / rm <id>               # audit / revoke
 dyatelctl users list dima                     # invitation directory
 dyatelctl events --limit 20                   # audit trail
 dyatelctl reconcile                           # force a loop pass
+dyatelctl hosts export <id> --out dyatel.conf # one-file Tier 0 (no API)
 ```

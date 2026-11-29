@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,10 +23,12 @@ import (
 // socket (and one goroutine) per source port until the daemon restarts.
 const udpSessionIdle = 60 * time.Second
 
-// Forward is one published port the proxer DNATs into this tunnel.
+// Forward is one published port the proxer DNATs into this tunnel. The JSON
+// tags let the CLI cache the last known set on disk, so a boot during a
+// control-plane outage still serves the right ports.
 type Forward struct {
-	Proto      string // "tcp" or "udp"
-	TargetPort int
+	Proto      string `json:"proto"` // "tcp" or "udp"
+	TargetPort int    `json:"target_port"`
 }
 
 func (f Forward) String() string { return fmt.Sprintf("%d/%s", f.TargetPort, f.Proto) }
@@ -65,6 +68,71 @@ type Runner struct {
 	bridges map[int]io.Closer
 }
 
+// uapiFor renders what IpcSet expects, including the pinned listen port for
+// the side that gets dialed (clients keep the ephemeral default).
+func uapiFor(cfg *Config) (string, error) {
+	uapi, err := cfg.ToUAPI()
+	if err != nil {
+		return "", err
+	}
+	if cfg.ListenPort > 0 {
+		uapi = fmt.Sprintf("listen_port=%d\n", cfg.ListenPort) + uapi
+	}
+	return uapi, nil
+}
+
+// ErrNeedsRestart reports a config change the running device cannot absorb:
+// the netstack owns its addresses and MTU at creation time, so only a fresh
+// Runner can apply a different tunnel address.
+var ErrNeedsRestart = errors.New("tunnel: address or MTU change needs a restart")
+
+// ApplyConfig converges the live device to a newly rendered config without
+// dropping the tunnel: peers, keys, endpoint, keepalive, allowed IPs and AWG
+// knobs all go through IpcSet. Addresses and MTU are structural (they belong
+// to the netstack device), so the caller restarts the Runner for those.
+func (r *Runner) ApplyConfig(cfg *Config) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !sameAddressSet(r.cfg.Addresses, cfg.Addresses) || r.cfg.MTU != cfg.MTU {
+		return ErrNeedsRestart
+	}
+	uapi, err := uapiFor(cfg)
+	if err != nil {
+		return err
+	}
+	if err := r.dev.IpcSet(uapi); err != nil {
+		return fmt.Errorf("device apply: %w", err)
+	}
+	r.cfg = cfg
+	r.addrs = r.addrs[:0]
+	for _, a := range cfg.Addresses {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			return fmt.Errorf("bad address %q: %w", a, err)
+		}
+		r.addrs = append(r.addrs, ip)
+	}
+	return nil
+}
+
+// sameAddressSet compares tunnel addresses regardless of render order: the
+// daemon may reorder IPv4/IPv6 and that must not force a device restart.
+func sameAddressSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x := append([]string(nil), a...)
+	y := append([]string(nil), b...)
+	sort.Strings(x)
+	sort.Strings(y)
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // Start brings the device up from cfg, pointing forwards at targetHost
 // (usually 127.0.0.1: the proxer's public port must reach the local service).
 func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, error) {
@@ -84,15 +152,10 @@ func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, 
 		return nil, fmt.Errorf("netstack: %w", err)
 	}
 	dev := device.NewDevice(tdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "dyatel: "))
-	uapi, err := cfg.ToUAPI()
+	uapi, err := uapiFor(cfg)
 	if err != nil {
 		dev.Close()
 		return nil, err
-	}
-	if cfg.ListenPort > 0 {
-		// The side that gets dialed must answer on a known port (the tests
-		// stand in for the proxer); clients keep the ephemeral default.
-		uapi = fmt.Sprintf("listen_port=%d\n", cfg.ListenPort) + uapi
 	}
 	if err := dev.IpcSet(uapi); err != nil {
 		dev.Close()

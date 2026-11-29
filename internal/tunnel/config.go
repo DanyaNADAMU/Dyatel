@@ -41,14 +41,46 @@ type Config struct {
 // awgKeys lists the UAPI knobs of the obfuscated fork in render order.
 var awgKeys = []string{"jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5"}
 
+// Header marks a config that carries dyatel directives. wg-quick ignores it
+// as a comment, so one file serves both the userspace `up --config` path and
+// a plain `wg-quick up` on a rootful machine.
+const Header = "# dyatel-config: v1"
+
+// ForwardDirective embeds one published port in a config comment. Exporting
+// forwards next to the tunnel parameters turns a single .conf file into the
+// whole Tier-0 contract: no daemon, no API and no extra flags are needed to
+// bring the tunnel up.
+const ForwardDirective = "# dyatel-forward:"
+
 // ParseWGQuick reads a wg-quick/awg-quick config (what GET /config/client
 // returns) and, when privateKey is non-empty, substitutes it for the
 // placeholder — the private key never comes from the daemon.
 func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
+	c, _, err := ParseWGQuickWithForwards(raw, privateKey)
+	return c, err
+}
+
+// ParseWGQuickWithForwards is ParseWGQuick plus the embedded
+// `# dyatel-forward:` directives, deduplicated in file order.
+func ParseWGQuickWithForwards(raw []byte, privateKey string) (*Config, []Forward, error) {
 	c := &Config{AWG: map[string]string{}}
+	var embedded []Forward
+	seen := map[Forward]bool{}
 	section := ""
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(line), ForwardDirective) {
+			spec := strings.TrimSpace(line[len(ForwardDirective):])
+			f, err := ParseForward(spec)
+			if err != nil {
+				return nil, nil, fmt.Errorf("config directive: %w", err)
+			}
+			if !seen[f] {
+				seen[f] = true
+				embedded = append(embedded, f)
+			}
+			continue
+		}
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
@@ -68,7 +100,7 @@ func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
 				for _, a := range strings.Split(v, ",") {
 					addr, _, err := net.ParseCIDR(strings.TrimSpace(a))
 					if err != nil || addr == nil {
-						return nil, fmt.Errorf("bad Address entry %q", strings.TrimSpace(a))
+						return nil, nil, fmt.Errorf("bad Address entry %q", strings.TrimSpace(a))
 					}
 					c.Addresses = append(c.Addresses, addr.String())
 				}
@@ -77,7 +109,7 @@ func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
 			case "mtu":
 				n, err := strconv.Atoi(v)
 				if err != nil || n <= 0 {
-					return nil, fmt.Errorf("bad MTU %q", v)
+					return nil, nil, fmt.Errorf("bad MTU %q", v)
 				}
 				c.MTU = n
 			default:
@@ -100,7 +132,7 @@ func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
 			case "persistentkeepalive":
 				n, err := strconv.Atoi(v)
 				if err != nil {
-					return nil, fmt.Errorf("bad PersistentKeepalive %q", v)
+					return nil, nil, fmt.Errorf("bad PersistentKeepalive %q", v)
 				}
 				c.Keepalive = n
 			}
@@ -110,13 +142,13 @@ func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
 		c.PrivateKey = privateKey
 	}
 	if c.PrivateKey == "" || c.PrivateKey == PlaceholderPK {
-		return nil, fmt.Errorf("no private key: pass --key FILE (the daemon never holds it)")
+		return nil, nil, fmt.Errorf("no private key: pass --key FILE (the daemon never holds it)")
 	}
 	if len(c.Addresses) == 0 {
-		return nil, fmt.Errorf("config has no Address")
+		return nil, nil, fmt.Errorf("config has no Address")
 	}
 	if c.PeerPublicKey == "" || c.Endpoint == "" {
-		return nil, fmt.Errorf("config has no [Peer] with PublicKey and Endpoint")
+		return nil, nil, fmt.Errorf("config has no [Peer] with PublicKey and Endpoint")
 	}
 	if c.MTU == 0 {
 		c.MTU = DefaultMTU
@@ -127,7 +159,7 @@ func ParseWGQuick(raw []byte, privateKey string) (*Config, error) {
 	if c.Keepalive == 0 {
 		c.Keepalive = 25
 	}
-	return c, nil
+	return c, embedded, nil
 }
 
 func isAWGKey(k string) bool {

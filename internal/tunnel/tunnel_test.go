@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +242,66 @@ func TestReapDropsIdleSessions(t *testing.T) {
 	}
 	if _, ok := ul.sessions["fresh"]; !ok {
 		t.Fatal("active session was reaped")
+	}
+}
+
+// TestApplyConfigHotReload proves a re-rendered config reaches the running
+// device without a restart: endpoint, keepalive and peers go through IpcSet.
+// Addresses and MTU are structural and must ask for a restart instead.
+func TestApplyConfigHotReload(t *testing.T) {
+	priv, _, err := wireguard.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The peer must not be the device's own key: the engine drops a self-peer.
+	_, peerPub, err := wireguard.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	psk, _ := wireguard.GeneratePSK()
+	base := &Config{
+		PrivateKey: priv, Addresses: []string{"10.66.66.25"}, MTU: DefaultMTU,
+		PeerPublicKey: peerPub, PeerPSK: psk, AllowedIPs: []string{"10.66.66.1/32"},
+		Keepalive: 25, Endpoint: "127.0.0.1:47119",
+	}
+	r, err := Start(base, "127.0.0.1", nil)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer r.Close()
+
+	next := *base
+	next.Keepalive = 10
+	next.Endpoint = "127.0.0.1:47120"
+	if err := r.ApplyConfig(&next); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	uapi, err := r.dev.IpcGet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"persistent_keepalive_interval=10", "endpoint=127.0.0.1:47120"} {
+		if !strings.Contains(uapi, want) {
+			t.Fatalf("applied config missing %q:\n%s", want, uapi)
+		}
+	}
+
+	// Render order is not a reason to bounce the tunnel.
+	reordered := next
+	reordered.Addresses = []string{"10.66.66.25"}
+	if err := r.ApplyConfig(&reordered); err != nil {
+		t.Fatalf("reordered addresses: %v", err)
+	}
+
+	moved := next
+	moved.Addresses = []string{"10.66.66.26"}
+	if err := r.ApplyConfig(&moved); !errors.Is(err, ErrNeedsRestart) {
+		t.Fatalf("address change = %v, want ErrNeedsRestart", err)
+	}
+	remtu := next
+	remtu.MTU = AmneziaWGMTU
+	if err := r.ApplyConfig(&remtu); !errors.Is(err, ErrNeedsRestart) {
+		t.Fatalf("MTU change = %v, want ErrNeedsRestart", err)
 	}
 }
 

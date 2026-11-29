@@ -161,6 +161,33 @@ func TestToUAPIPutsAllowedIPsAfterReplace(t *testing.T) {
 	}
 }
 
+// TestParseWGQuickWithForwards pins the Tier-0 contract: one exported file
+// carries both the tunnel parameters and the published ports, deduplicated.
+func TestParseWGQuickWithForwards(t *testing.T) {
+	raw := append([]byte(Header+"\n"+
+		ForwardDirective+" 25565/tcp\n"+
+		ForwardDirective+" 19132/udp\n"+
+		ForwardDirective+" 25565/tcp\n\n"), renderClient(t, "amneziawg")...)
+	c, fwds, err := ParseWGQuickWithForwards(raw, "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Endpoint == "" || c.PeerPSK == "" {
+		t.Fatalf("config not parsed from an exported file: %+v", c)
+	}
+	want := []Forward{{"tcp", 25565}, {"udp", 19132}}
+	if len(fwds) != len(want) || fwds[0] != want[0] || fwds[1] != want[1] {
+		t.Fatalf("forwards = %v, want %v", fwds, want)
+	}
+
+	// A malformed directive must fail loudly instead of silently dropping a
+	// published port.
+	bad := append([]byte(ForwardDirective+" nope\n"), renderClient(t, "wireguard")...)
+	if _, _, err := ParseWGQuickWithForwards(bad, "yEIQmZzSZBPF/pV/oQ3OATXK/clzpe3tUDfkJ1xEZ2A="); err == nil {
+		t.Fatal("bad forward directive accepted")
+	}
+}
+
 func TestParseForward(t *testing.T) {
 	cases := map[string]Forward{"8080": {"tcp", 8080}, "8080/udp": {"udp", 8080}, "53/UDP": {"udp", 53}}
 	for in, want := range cases {

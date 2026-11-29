@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const apiPrefix = "/api/v1"
@@ -59,6 +60,21 @@ func New(base, token, user, password string) *Client {
 		user:     user,
 		password: password,
 	}
+}
+
+// WithTimeout returns a copy that fails a request after d. The startup path
+// uses a short bound so a dead control plane degrades to the local cache
+// quickly instead of hanging the boot, while the steady-state loop keeps a
+// generous one for slow links.
+func (c *Client) WithTimeout(d time.Duration) *Client {
+	if d <= 0 {
+		return c
+	}
+	cp := *c
+	hc := *http.DefaultClient
+	hc.Timeout = d
+	cp.hc = &hc
+	return &cp
 }
 
 // Do performs an API call and returns the raw response body. Errors are
