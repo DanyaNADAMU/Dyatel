@@ -307,6 +307,11 @@ the unit. Zero provisioning logic — rendering is always the
 core's job; roles only deploy. This keeps the same matrix for
 all three transports and both sides.
 
+A third path exists for machines that must not depend on the control plane
+at all: `dyatelctl hosts export <id>` (§4→5 quater) writes one file with the
+config and the `# dyatel-forward:` directives, and `dyatelctl up --config`
+runs it forever without a token, a daemon or an API.
+
 ### 3.5 dns_records
 
 | column | type | notes |
@@ -466,10 +471,29 @@ an embedded `amneziawg-go` device with a `tun/netstack` (gVisor) stack,
 so no `/dev/net/tun`, no firewall edits and no `sudo` are involved. The same
 engine covers both transports — with AWG knobs it speaks AmneziaWG, without
 them stock WireGuard. Forwards are bridged from the tunnel address to
-`127.0.0.1:<target_port>` (TCP and UDP) and re-synced every `--poll` tick;
-a control-plane outage keeps the tunnel and the last forward set running
-(degraded data plane).
+`127.0.0.1:<target_port>` (TCP and UDP) and re-synced every `--poll` tick.
 
+**The control plane is a convenience, never a dependency.** After the first
+successful sync, everything the data plane needs lives on the client:
+
+- `$XDG_CONFIG_HOME/dyatel/<host>.conf` (`0600`, previous version kept as
+  `.bak`) — the last rendered config, private-key placeholder intact;
+- `$XDG_STATE_HOME/dyatel/<host>.json` (`0600`) — host id/name, side,
+  config digest, the last known forward set and the sync timestamp;
+- both are written atomically (temp file + rename), so a power loss cannot
+  leave a truncated config behind.
+
+On startup `up` probes the API with a short bound (`--startup-timeout`,
+default 3s). A healthy answer refreshes the cache and starts the tunnel from
+it; an unreachable or failing daemon degrades to the cached material, logs
+`degraded: control plane unreachable … starting from cache`, and keeps
+forwarding. A later successful tick resumes syncing without a restart.
+
+The steady-state tick re-fetches the **config**, not just the forwards:
+endpoint, keepalive, PSK, peer and AWG obfuscation changes are applied with
+`IpcSet` on the live device (`Runner.ApplyConfig`). Only a tunnel **address or
+MTU** change is structural (the netstack owns those at creation), and the
+process restarts the device in place and re-opens its listeners.
 `--side` picks which end of the host the process is, because the two ends are
 mirror images. A **client** serves the published forwards from a local
 service: the proxer DNATs into the tunnel and the client answers on its tunnel
@@ -484,6 +508,17 @@ Rendered `Endpoint` values use the proxer's explicit public IPv4
 (`DYATEL_PUBLIC_IPV4`) and only fall back to `DYATEL_PUBLIC_ENDPOINT`: local
 fake-IP DNS proxies and AAAA-first resolvers must not hijack the tunnel's UDP
 path. Servers keep the classic `wg-quick`/`awg-quick` path (Tier 0).
+
+### 4→5 quater. One-file Tier 0 (`hosts export`)
+
+`dyatelctl hosts export <id|name>` joins the rendered config and the published
+forwards into **one** file: the tunnels parameters plus
+`# dyatel-forward: <port>/<proto>` comments (wg-quick ignores them). The file
+is self-contained — `dyatelctl up --config dyatel.conf` reads the directives
+directly, so the Tier-0 path needs no flags, no token and no API. `--offline`
+builds it from the local cache, `--with-key` substitutes the local private key
+(BYOK) and `--side consumer` exports the mirror image. Re-exporting strips
+old directives first, so the operation is idempotent.
 
 ### 4→5 bis. Rendering
 

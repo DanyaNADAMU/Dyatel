@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`dyatelctl hosts export`**: one self-contained file (rendered config +
+  `# dyatel-forward:` comments) that `up --config` consumes with no flags,
+  no token and no API. `--offline` builds it from the local cache and
+  `--with-key` substitutes the local BYOK key. Re-exporting is idempotent.
+- **Offline-first client runtime**: `dyatelctl up` now caches the rendered
+  config (`$XDG_CONFIG_HOME/dyatel/<host>.conf`, `.bak` rotation, `0600`) and
+  the last known state (`$XDG_STATE_HOME/dyatel/<host>.json`, forwards and
+  config digest). A boot with the control plane down starts from the cache,
+  keeps forwarding and reconnects by itself; `--startup-timeout` bounds the
+  probe so a dead server costs seconds, not a hung boot.
+- `dyatelctl up <name>` resolves a host name from the cache before asking the
+  API, so the human-readable form also survives an outage.
+
+### Changed
+- `dyatelctl up` re-fetches the **rendered config** on every poll, not just
+  the forward list: endpoint, keepalive, PSK, peer and AmneziaWG obfuscation
+  changes are applied to the live device with `IpcSet` (`Runner.ApplyConfig`).
+  Only an address/MTU change restarts the in-process device, and then it
+  re-opens the listeners without leaving the process.
+
 ## [v2.7.8] - 2026-11-29
 
 ### Fixed

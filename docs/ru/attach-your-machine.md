@@ -113,11 +113,39 @@ dyatelctl up <host-id> --key ~/.config/dyatel.key
 после чего запускается та же команда `up`; демон отдаёт `/config/consumer`.
 
 `up` забирает отрендеренный конфиг, каждые 15 секунд пересинхронизирует
-опубликованные форварды и сам держит туннель; трафик форвардов приходит на
+**конфиг и форварды** и сам держит туннель; трафик форвардов приходит на
 `127.0.0.1:<target>` (меняется через `--target-host`). Поддерживаются оба
 транспорта — по умолчанию AmneziaWG; `--endpoint` переопределяет адрес
-проксера, если локальный DNS подменяет IP. Офлайн/Tier-0:
-`dyatelctl up --config file.conf --forward 25565/tcp --key ~/.config/dyatel.key`.
+проксера, если локальный DNS подменяет IP.
+
+Сервер — удобство, а не зависимость. `up` кэширует конфиг и последний
+известный набор форвардов в `~/.config/dyatel/` и `~/.local/state/dyatel/`
+(оба `0600`), поэтому после перезагрузки при недоступном сервере туннель
+поднимается из кэша, продолжает проброс и сам переподключается. Изменение
+конфига в панели (endpoint, keepalive, PSK, параметры AWG) применяется к
+работающему туннелю без рестарта; перезапускается процесс только при смене
+адреса туннеля.
+
+### 1.3b Экспорт в один файл (Tier 0, совсем без сервера)
+
+Чтобы полностью отвязать машину от control plane, выгрузите всё в один файл:
+
+```bash
+dyatelctl hosts export <host-id> --out dyatel.conf            # из демона
+dyatelctl hosts export <host-id> --offline --out dyatel.conf  # из кэша
+dyatelctl hosts export <host-id> --with-key ~/.config/dyatel.key --out dyatel.conf
+```
+
+В файле — параметры туннеля и комментарии `# dyatel-forward: <port>/<proto>`.
+Запуск без токена, демона и лишних флагов:
+
+```bash
+dyatelctl up --config dyatel.conf --key ~/.config/dyatel.key
+```
+
+Форварды, добавленные позже, в замороженный файл не попадут — для их
+отслеживания используйте managed-режим (или повторный экспорт). Офлайн-режим
+по-прежнему принимает дополнительные `--forward PORT[/tcp|/udp]`.
 
 ### 1.4 Поднимите туннель
 
@@ -243,5 +271,6 @@ dyatelctl tokens create --label laptop        # выпустить PAT (пока
 dyatelctl tokens list / rm <id>               # аудит / отзыв
 dyatelctl users list dima                     # каталог для приглашений
 dyatelctl events --limit 20                   # журнал действий
-dyatelctl reconcile                           # принудительный проход цикла
+dyatelctl reconcile                           # принудительный проход
+dyatelctl hosts export <id> --out dyatel.conf # Tier-0 одним файлом (без API)
 ```
