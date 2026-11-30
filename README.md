@@ -127,6 +127,12 @@ exactly one, and gets its own public listen port from the daemon's pool:
 | :--- | :--- | :--- | :--- |
 | **AmneziaWG** (default) | `51900–51999/udp` | Obfuscated UDP | Bypassing DPI / TSPU handshake blocking using junk packets (`Jc`) & magic headers (`H1–H4`). Default because plain WG UDP is filtered on several RU routes. |
 | **WireGuard** | `51820–51899/udp` | UDP | Maximum throughput, lowest possible tick latency — on routes that do not filter plain WG. |
+
+Both pools are the default and allow many clients per proxer. A host may pin its
+transport port instead (`--port 7777` / `--preferred-port 6666`); a pinned port
+is unique per proxer, so it serves one client per transport — useful when only a
+few UDP ports are reachable. Service forwards (the ports you publish) are
+independent of the transport port and are unaffected by pinning.
 | **Xray VLESS** | not selectable yet | VLESS over TLS | Roadmap: the proxer-side renderer and `dyatelctl gen xray` exist, but a host cannot choose it yet — `hosts create`, `dyatelctl up` and the panel do not offer it. |
 
 AmneziaWG and WireGuard are end-to-end proven on staging and production. The

@@ -54,6 +54,15 @@ type Config struct {
 	PublicEndpointHost string // e.g. dyatel.test.nada.mu
 	PublicIPv4         string // e.g. 81.30.105.65 (for DNS A records)
 	PublicIPv6         string // e.g. 2a13:d207:494:21::1 (for DNS AAAA records)
+
+	// Ingress addresses the public port forwards are bound to. A forward is
+	// published on exactly these addresses: without the match a packet to any
+	// local address — another service's ::port address, a tunnel-side address —
+	// would be rewritten to the client as well. Empty keeps the pre-2.12.0
+	// behaviour (match any destination), so an unconfigured node still works.
+	IngressIPv4s []string
+	IngressIPv6s []string
+
 	CoreListenIP       string // berg's wg interface address, e.g. 10.13.36.1
 
 	// Authentik
@@ -111,6 +120,22 @@ func envInt(key string, def int) int {
 	return def
 }
 
+// envList reads a comma-separated list, dropping empty entries so a trailing
+// comma or an unused variable never turns into an empty iptables argument.
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	out := make([]string, 0, 4)
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
 // envBool is deliberately strict: only an explicit "true"/"1" turns a
 // security-relevant switch on, so a typo can never widen the attack surface.
 func envBool(key string, def bool) bool {
@@ -164,6 +189,24 @@ func (c *Config) TunnelEndpointHost() string {
 	return c.PublicEndpointHost
 }
 
+// IngressIPv4 returns the addresses the v4 DNAT rules are bound to: the
+// explicit list, else the node's public IPv4, else nothing (legacy: match any
+// destination).
+func (c *Config) IngressIPv4() []string { return ingressList(c.IngressIPv4s, c.PublicIPv4) }
+
+// IngressIPv6 is the v6 twin of IngressIPv4.
+func (c *Config) IngressIPv6() []string { return ingressList(c.IngressIPv6s, c.PublicIPv6) }
+
+func ingressList(configured []string, fallback string) []string {
+	if len(configured) > 0 {
+		return configured
+	}
+	if f := strings.TrimSpace(fallback); f != "" {
+		return []string{f}
+	}
+	return nil
+}
+
 // GatewayIPv6 is the gateway address inside the transport's IPv6 network.
 func (c *Config) GatewayIPv6(transport string) string {
 	_, cidr, err := net.ParseCIDR(c.NetV6(transport))
@@ -198,6 +241,8 @@ func load() *Config {
 		PublicEndpointHost:   env("DYATEL_PUBLIC_ENDPOINT", "dyatel.test.nada.mu"),
 		PublicIPv4:           env("DYATEL_PUBLIC_IPV4", ""),
 		PublicIPv6:           env("DYATEL_PUBLIC_IPV6", ""),
+		IngressIPv4s:         envList("DYATEL_INGRESS_IPV4"),
+		IngressIPv6s:         envList("DYATEL_INGRESS_IPV6"),
 		CoreListenIP:         env("DYATEL_CORE_LISTEN_IP", "10.13.36.1"),
 		OIDCIntrospectionURL: env("DYATEL_OIDC_INTROSPECTION_URL", ""),
 		OIDCClientID:         env("DYATEL_OIDC_CLIENT_ID", ""),

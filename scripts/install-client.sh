@@ -13,6 +13,8 @@
 #   --binary PATH      install a local binary instead of downloading (offline)
 #   --bin-dir DIR      install directory (default: $HOME/.local/bin)
 #   --no-setup         install only; do not run `dyatelctl setup`
+#   --port N           pin the tunnel transport port of the new host
+#                      (6666 wireguard, 7777 amneziawg; default: dynamic)
 #
 # Without --token, `setup` signs in through Authentik's device grant: it
 # prints a short code that is approved on another device. Only a read-only
@@ -28,6 +30,7 @@ VERSION="${DYATEL_VERSION:-}"
 BIN_DIR="${DYATEL_BIN_DIR:-$HOME/.local/bin}"
 LOCAL_BINARY=""
 RUN_SETUP=1
+SETUP_PORT=
 BASE_URL="${DYATEL_RELEASE_BASE:-https://github.com/$REPO/releases}"
 
 log() { printf '%s\n' "$*" >&2; }
@@ -40,6 +43,7 @@ Dyatel client installer (Linux amd64/arm64, no root)
   --binary PATH      install a local binary instead of downloading
   --bin-dir DIR      install directory (default: $HOME/.local/bin)
   --no-setup         install only
+  --port N           pin the tunnel transport port (6666 wg / 7777 awg)
 Without --token, setup prints a code and waits for approval in Authentik.
 Anything else is passed to `dyatelctl setup`, for example:
   -- --api https://dyatel.example.com
@@ -57,6 +61,8 @@ while [ $# -gt 0 ]; do
         --bin-dir) [ $# -ge 2 ] || die "--bin-dir needs a path"; BIN_DIR="$2"; shift 2 ;;
         --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
         --no-setup) RUN_SETUP=0; shift ;;
+        --port) [ $# -ge 2 ] || die "--port needs a number"; SETUP_PORT="$2"; shift 2 ;;
+        --port=*) SETUP_PORT="${1#*=}"; shift ;;
         -h|--help) usage ;;
         *) break ;;
     esac
@@ -155,4 +161,22 @@ if [ "$RUN_SETUP" -eq 0 ] || [ $# -eq 0 ]; then
     exit 0
 fi
 
+# A --port that shows up among the setup arguments (the common shape is
+# `--api https://… --port 7777`, and this script's own loop stops at the first
+# setup flag) is rewritten in place. Rotate the list: shift from the front,
+# append the rewrite to the back, n iterations for n original arguments.
+n=$#
+i=0
+while [ $i -lt $n ]; do
+    a=$1; shift; i=$((i + 1))
+    case "$a" in
+        --port) [ $i -lt $n ] || die "--port needs a number"; p=$1; shift; i=$((i + 1)); set -- "$@" --preferred-port "$p" ;;
+        --port=*) set -- "$@" --preferred-port "${a#*=}" ;;
+        *) set -- "$@" "$a" ;;
+    esac
+done
+
+if [ -n "$SETUP_PORT" ]; then
+    exec "$target" setup --exec "$target" --preferred-port "$SETUP_PORT" "$@"
+fi
 exec "$target" setup --exec "$target" "$@"

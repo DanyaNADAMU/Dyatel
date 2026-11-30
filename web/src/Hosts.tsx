@@ -751,6 +751,7 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
               value={prefPort}
               onChange={(e) => setPrefPort(e.target.value)}
             />
+            <p className="text-xs opacity-60">{t.prefPortHint}</p>
           </div>
         </details>
 

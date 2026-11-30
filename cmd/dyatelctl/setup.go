@@ -64,6 +64,7 @@ type setupOptions struct {
 	noService     bool
 	runtimeScoped bool
 	deviceSignIn  bool
+	preferredPort int
 }
 
 func runSetup(cmd *cobra.Command, _ []string) error {
@@ -85,6 +86,13 @@ func runSetup(cmd *cobra.Command, _ []string) error {
 	o.verifyTimeout, _ = f.GetDuration("verify-timeout")
 	o.linger, _ = f.GetBool("linger")
 	o.noService, _ = f.GetBool("no-service")
+	o.preferredPort, _ = f.GetInt("preferred-port")
+	if o.preferredPort != 0 && (o.preferredPort < 1024 || o.preferredPort > 65535) {
+		return fmt.Errorf("--preferred-port %d is out of range (1024-65535)", o.preferredPort)
+	}
+	if o.preferredPort != 0 && o.host != "" {
+		return fmt.Errorf("--preferred-port pins a port on a new host; %q already exists and keeps its own port", o.host)
+	}
 
 	side, err := validateSide(o.side)
 	if err != nil {
@@ -170,6 +178,7 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 			}
 			h, err = c.CreateHost(client.CreateHostRequest{
 				Name: name, WGPublicKey: pub, Transport: t, ConsumerID: "",
+				PreferredPort: o.preferredPort,
 			})
 			if err != nil {
 				return fmt.Errorf("create host %q: %w", name, err)
@@ -708,5 +717,6 @@ func init() {
 	f.Duration("verify-timeout", 25*time.Second, "how long the preflight handshake may take")
 	f.Bool("linger", false, "run `sudo loginctl enable-linger` so the tunnel starts at boot")
 	f.Bool("no-service", false, "prepare keys, cache and config but do not install a systemd unit")
+	f.Int("preferred-port", 0, "pin the tunnel transport port for a newly created host (e.g. 6666 wireguard, 7777 amneziawg); 0 = dynamic from the pool")
 	rootCmd.AddCommand(setupCmd)
 }
