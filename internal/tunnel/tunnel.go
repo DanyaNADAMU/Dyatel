@@ -151,7 +151,7 @@ func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, 
 	if err != nil {
 		return nil, fmt.Errorf("netstack: %w", err)
 	}
-	dev := device.NewDevice(tdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "dyatel: "))
+	dev := device.NewDevice(&udpChecksumTolerant{Device: tdev}, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "dyatel: "))
 	uapi, err := uapiFor(cfg)
 	if err != nil {
 		dev.Close()
