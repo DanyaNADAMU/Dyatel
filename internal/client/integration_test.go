@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,9 +18,8 @@ import (
 )
 
 // TestAgainstRealDaemon exercises the full CLI-facing lifecycle against a
-// real api.Router (store-backed, no mocks): identity, host creation with a
-// separate consumer, BYOK key registration, client config, forward
-// round-trip, state flips and deletion. It imports daemon internals —
+// real api.Router (store-backed, no mocks): identity, host creation,
+// client config, forward round-trip, state flips and deletion. It imports daemon internals —
 // that is allowed in _test.go only and keeps the shipped CLI decoupled.
 func TestAgainstRealDaemon(t *testing.T) {
 	dsn := os.Getenv("DYATEL_TEST_DSN")
@@ -84,10 +82,6 @@ func TestAgainstRealDaemon(t *testing.T) {
 		t.Fatalf("status: %v", err)
 	}
 
-	// Provision a plain consumer through the trusted-header path (the CLI
-	// never sends this header; it exists for the daemon's local callers).
-	consumerID := provisionUser(t, srv.URL, "cli-it-consumer@example.test")
-
 	// Unique per run: the DB is shared between test packages and reruns.
 	name := "cli-it-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 
@@ -95,10 +89,9 @@ func TestAgainstRealDaemon(t *testing.T) {
 	// daemon-generated secrets (the api package pins this contract; here
 	// we verify the client's view of it).
 	raw, err := admin.Do(http.MethodPost, "/hosts/", CreateHostRequest{
-		Name:       name,
-		Transport:  "wireguard",
-		ConsumerID: consumerID,
-		Keepalive:  25,
+		Name:      name,
+		Transport: "wireguard",
+		Keepalive: 25,
 	})
 	if err != nil {
 		t.Fatalf("create host: %v", err)
@@ -118,7 +111,7 @@ func TestAgainstRealDaemon(t *testing.T) {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		t.Fatal(err)
 	}
-	if h.ID == "" || h.ConsumerID != consumerID || h.ListenPort == 0 || h.State == "" {
+	if h.ID == "" || h.ListenPort == 0 || h.State == "" {
 		t.Fatalf("created host incomplete: %+v", h)
 	}
 
@@ -126,22 +119,11 @@ func TestAgainstRealDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get host: %v", err)
 	}
-	// The berg gw keypair is generated at create; the consumer's own key
-	// (WGPublicKey) stays empty until BYOK registration below.
+	// The berg gw keypair is generated at create.
 	if got.ID != h.ID || got.GWPublicKey == "" {
 		t.Fatalf("fetched host: %+v", got)
 	}
 
-	if err := admin.RegisterConsumerKey(h.ID, strings.Repeat("B", 44)); err != nil {
-		t.Fatalf("register consumer key: %v", err)
-	}
-	cfgText, err := admin.ConsumerConfig(h.ID)
-	if err != nil {
-		t.Fatalf("consumer config after key registration: %v", err)
-	}
-	if !strings.HasPrefix(string(cfgText), "[Interface]") {
-		t.Fatalf("consumer config text: %q", cfgText)
-	}
 	if _, err := admin.ClientConfig(h.ID); err != nil {
 		t.Fatalf("client config: %v", err)
 	}

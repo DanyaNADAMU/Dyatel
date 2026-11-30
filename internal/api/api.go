@@ -63,10 +63,9 @@ func (s *Server) Router() http.Handler {
 					r.Get("/", s.getHost)
 					r.Patch("/", s.patchHost)
 					r.Delete("/", s.deleteHost)
-					r.Post("/consumer-key", s.registerConsumerKey)
 					r.Post("/state", s.setState)
 					r.Get("/config/client", s.clientConfig)
-					r.Get("/config/consumer", s.consumerConfig)
+					r.Get("/config/xray", s.xrayConfig)
 					r.Get("/dns", s.listHostDNS)
 					r.Post("/dns", s.upsertHostDNS)
 					r.Delete("/dns", s.deleteHostDNS)
@@ -170,7 +169,7 @@ func hostScopedPathAllowed(path, hostID string) bool {
 		return true // GET /hosts/{id}
 	}
 	switch strings.Join(parts[1:], "/") {
-	case "config/client", "config/consumer", "forwards":
+	case "config/client", "config/xray", "forwards":
 		return true
 	}
 	return false
@@ -193,8 +192,14 @@ func (s *Server) triggerReconcile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
-	// Invitations need a human-readable directory: the panel used to demand
-	// a raw UUID, which no operator can know by heart.
+	// The directory exists for moderation (who owns what). There is no
+	// invitation flow any more, and a plain user has no business enumerating
+	// every account on the instance.
+	id := auth.From(r.Context())
+	if !id.IsAdmin {
+		http.Error(w, "403", http.StatusForbidden)
+		return
+	}
 	us, err := s.st.Users(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -260,7 +265,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		}
 		// The binding must be a host the caller can already see: minting a
 		// scoped token is the act of narrowing, never of widening, so only
-		// the owner, the consumer or an admin may narrow to this host.
+		// the owner or an admin may narrow to this host.
 		h, err := s.st.Host(r.Context(), hid)
 		if err != nil {
 			http.Error(w, "404: no such host", http.StatusNotFound)
@@ -377,12 +382,11 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
 	var in struct {
-		Name       string          `json:"name"`
-		PublicKey  string          `json:"wg_public_key"` // proxer BYOK
-		Transport  string          `json:"transport"`
-		ConsumerID string          `json:"consumer_id"` // invitation
-		Keepalive  int             `json:"keepalive"`
-		Params     json.RawMessage `json:"params"` // transport-specific (awg obfuscation)
+		Name      string          `json:"name"`
+		PublicKey string          `json:"wg_public_key"` // proxer BYOK
+		Transport string          `json:"transport"`
+		Keepalive int             `json:"keepalive"`
+		Params    json.RawMessage `json:"params"` // transport-specific (awg obfuscation)
 		// Node selects which gateway reconciles the host. Empty means "this
 		// daemon"; naming another node is an admin action (it lets the single
 		// management surface place hosts without hopping between panels).
@@ -438,25 +442,6 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown transport", 400)
 		return
 	}
-	// Consumer is always an invitation target: must exist and differ from owner
-	// (DB CHECK owner_id <> consumer_id). Self-hosting both roles = two records.
-	// Consumer is optional: an empty consumer_id means "no invited guest", and
-	// the host is registered with its owner as the consumer (migration 0005).
-	// The row keeps a real user reference, so directory joins and visibility
-	// queries stay uniform; role resolution already prefers owner.
-	consumer := id.User.ID
-	if in.ConsumerID != "" {
-		c, err := uuid.Parse(in.ConsumerID)
-		if err != nil {
-			http.Error(w, "bad consumer_id", 400)
-			return
-		}
-		if _, err := s.st.UserByID(r.Context(), c); err != nil {
-			http.Error(w, "unknown consumer", 404)
-			return
-		}
-		consumer = c
-	}
 	targetNode := s.cfg.Node
 	if in.Node != "" && in.Node != s.cfg.Node {
 		if !id.IsAdmin {
@@ -491,7 +476,7 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := &store.Host{
-		Name: in.Name, Node: targetNode, OwnerID: id.User.ID, ConsumerID: consumer,
+		Name: in.Name, Node: targetNode, OwnerID: id.User.ID,
 		WGPublicKey: in.PublicKey,
 		TunnelIPv4:  tv4, TunnelIPv6: tv6,
 		Transport: in.Transport, ListenPort: port,
@@ -513,7 +498,7 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 }
 
 // patchHost is the post-creation edit surface: endpoint, keepalive and the
-// invited consumer. BYOK keys are deliberately immutable — rotating a key
+// endpoint and keepalive. BYOK keys are deliberately immutable — rotating a key
 // is delete-and-create, because a half-rotated pair has no valid state.
 func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
@@ -526,9 +511,8 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Endpoint   *string `json:"endpoint"`
-		Keepalive  *int    `json:"keepalive"`
-		ConsumerID *string `json:"consumer_id"`
+		Endpoint  *string `json:"endpoint"`
+		Keepalive *int    `json:"keepalive"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "bad json", 400)
@@ -538,27 +522,7 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad keepalive", 400)
 		return
 	}
-	var consumer *uuid.UUID
-	if in.ConsumerID != nil {
-		// An empty string is the explicit "drop the invitation" form: it
-		// restores the self-consumed state rather than being rejected, which
-		// keeps PATCH symmetric with the create path.
-		c := h.OwnerID
-		if *in.ConsumerID != "" {
-			parsed, err := uuid.Parse(*in.ConsumerID)
-			if err != nil {
-				http.Error(w, "bad consumer_id", 400)
-				return
-			}
-			if _, err := s.st.UserByID(r.Context(), parsed); err != nil {
-				http.Error(w, "unknown consumer", 404)
-				return
-			}
-			c = parsed
-		}
-		consumer = &c
-	}
-	if err := s.st.UpdateHostFields(r.Context(), h.ID, in.Endpoint, in.Keepalive, consumer); err != nil {
+	if err := s.st.UpdateHostFields(r.Context(), h.ID, in.Endpoint, in.Keepalive); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
@@ -605,54 +569,6 @@ func writePoolErr(w http.ResponseWriter, err error) {
 	default:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
-}
-
-func (s *Server) registerConsumerKey(w http.ResponseWriter, r *http.Request) {
-	id := auth.From(r.Context())
-	h, ok := s.hostFromURL(w, r)
-	if !ok {
-		return
-	}
-	if h.ConsumerID != id.User.ID && !id.IsAdmin {
-		http.Error(w, "403", http.StatusForbidden)
-		return
-	}
-	var in struct {
-		PublicKey string `json:"wg_public_key"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.PublicKey) != 44 {
-		http.Error(w, "bad key (want 44-char wg public key)", 400)
-		return
-	}
-	// A host is reachable through exactly one peer per key. Registering the
-	// client's own key as the consumer's produced two [Peer] blocks sharing a
-	// PublicKey but carrying different AllowedIPs; WireGuard keeps one and the
-	// tunnel handshakes while silently dropping every packet. A second device
-	// of the same person is legitimate — the same key is not.
-	if h.WGPublicKey != "" && in.PublicKey == h.WGPublicKey {
-		http.Error(w,
-			"consumer key must differ from the host's client key: one key cannot be two peers",
-			http.StatusConflict)
-		return
-	}
-	// Re-registering the same key is a no-op: rotating the allocation on an
-	// identical request would move the peer's address for no reason.
-	if h.ConsumerWGPublicKey != nil && *h.ConsumerWGPublicKey == in.PublicKey {
-		w.WriteHeader(204)
-		return
-	}
-	tv4, tv6, err := s.al.TunnelIPs(r.Context(), h.Node, h.Transport)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	if err := s.rc.PrepareConsumer(r.Context(), h, in.PublicKey, tv4, tv6); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	s.rc.Trigger()
-	_ = s.st.Event(r.Context(), id.User.ID, id.AuthMethod, "host.consumer_key", "host", h.ID.String(), []byte(`{}`))
-	w.WriteHeader(204)
 }
 
 func (s *Server) setState(w http.ResponseWriter, r *http.Request) {
@@ -714,34 +630,29 @@ func (s *Server) clientConfig(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(cfg)
 }
 
-func (s *Server) consumerConfig(w http.ResponseWriter, r *http.Request) {
+// xrayConfig renders the xray-vless side that runs next to the operator: one
+// dokodemo-door inbound per forward on 127.0.0.1:<public port>, dialling the
+// proxer. The transport has no other side, so this is an owner/admin view.
+func (s *Server) xrayConfig(w http.ResponseWriter, r *http.Request) {
 	id := auth.From(r.Context())
 	h, ok := s.hostFromURL(w, r)
 	if !ok {
 		return
 	}
-	if h.ConsumerID != id.User.ID && !id.IsAdmin {
+	if h.OwnerID != id.User.ID && !id.IsAdmin {
 		http.Error(w, "403", http.StatusForbidden)
 		return
 	}
-	// xray-vless consumer config needs the forwards: one dokodemo-door
-	// inbound per forward, so we cannot reuse the wg renderer
-	if h.Transport == "xray-vless" {
-		fs, err := s.st.ForwardsByHost(r.Context(), h.ID)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		cfg, err := s.xr.RenderConsumerConfig(*h, fs)
-		if err != nil {
-			http.Error(w, "412: "+err.Error(), http.StatusPreconditionFailed)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = w.Write(cfg)
+	if h.Transport != "xray-vless" {
+		http.Error(w, "host is not an xray-vless host", http.StatusBadRequest)
 		return
 	}
-	cfg, err := s.wg.RenderConsumerConfig(*h)
+	fs, err := s.st.ForwardsByHost(r.Context(), h.ID)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	cfg, err := s.xr.RenderXrayClientConfig(*h, fs)
 	if err != nil {
 		http.Error(w, "412: "+err.Error(), http.StatusPreconditionFailed)
 		return

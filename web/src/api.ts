@@ -1,4 +1,4 @@
-import type { DNSRecord, EventItem, Forward, Host, Me, StatusResponse, Token, UserInfo } from "./types";
+import type { DNSRecord, EventItem, Forward, Host, Me, StatusResponse, Token } from "./types";
 import { authHeader, getCred } from "./session";
 
 export class ApiError extends Error {
@@ -44,7 +44,6 @@ export const api = {
     name: string;
     wg_public_key: string;
     transport: string;
-    consumer_id: string;
     keepalive?: number;
     params?: unknown;
     node?: string;
@@ -57,11 +56,6 @@ export const api = {
       body: JSON.stringify(b),
     }),
   deleteHost: (id: string) => req<void>(`/hosts/${id}/`, { method: "DELETE" }),
-  setConsumerKey: (id: string, wg_public_key: string) =>
-    req<void>(`/hosts/${id}/consumer-key`, {
-      method: "POST",
-      body: JSON.stringify({ wg_public_key }),
-    }),
   setState: (id: string, state: string) =>
     req<void>(`/hosts/${id}/state`, {
       method: "POST",
@@ -94,13 +88,10 @@ export const api = {
   deleteForwardDNS: (forwardId: string) =>
     req<void>(`/forwards/${forwardId}/dns`, { method: "DELETE" }),
   clientConfig: (id: string) => req<string>(`/hosts/${id}/config/client`),
-  consumerConfig: (id: string) => req<string>(`/hosts/${id}/config/consumer`),
+  xrayConfig: (id: string) => req<string>(`/hosts/${id}/config/xray`),
   status: () => req<StatusResponse>("/status"),
-  // Post-creation host edits: endpoint, keepalive and the invited consumer.
-  patchHost: (
-    id: string,
-    b: { endpoint?: string; keepalive?: number; consumer_id?: string },
-  ) =>
+  // Post-creation host edits: endpoint and keepalive.
+  patchHost: (id: string, b: { endpoint?: string; keepalive?: number }) =>
     req<Host>(`/hosts/${id}/`, {
       method: "PATCH",
       body: JSON.stringify(b),
@@ -116,7 +107,5 @@ export const api = {
       body: JSON.stringify({ label, ...(opts ?? {}) }),
     }),
   revokeToken: (id: string) => req<void>(`/tokens/${id}`, { method: "DELETE" }),
-  // Invitation directory: the panel never asks a human for a raw UUID.
-  users: (q = "") => req<UserInfo[]>(`/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   events: (limit = 100) => req<EventItem[]>(`/events?limit=${limit}`),
 };

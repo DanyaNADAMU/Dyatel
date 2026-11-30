@@ -46,26 +46,22 @@ type User struct {
 // public /api/v1 wire contract. Keep them in sync with web/src/types.ts and
 // internal/client/client.go (no case-insensitive fallback exists in TS).
 type Host struct {
-	ID                  uuid.UUID `json:"id"`
-	Name                string    `json:"name"`
-	Node                string    `json:"node"`
-	OwnerID             uuid.UUID `json:"owner_id"`
-	ConsumerID          uuid.UUID `json:"consumer_id"`
-	WGPublicKey         string    `json:"wg_public_key"`
-	WGPreSharedKey      string    `json:"-"`
-	GWPrivateKey        string    `json:"-"`
-	GWPublicKey         string    `json:"gw_public_key"`
-	TunnelIPv4          string    `json:"tunnel_ipv4"`
-	TunnelIPv6          string    `json:"tunnel_ipv6"`
-	ConsumerWGPublicKey *string   `json:"consumer_wg_public_key,omitempty"`
-	ConsumerTunnelIPv4  *string   `json:"consumer_tunnel_ipv4,omitempty"`
-	ConsumerTunnelIPv6  *string   `json:"consumer_tunnel_ipv6,omitempty"`
-	Endpoint            *string   `json:"endpoint,omitempty"`
-	Transport           string    `json:"transport"`
-	ListenPort          int       `json:"listen_port"`
-	Params              []byte    `json:"params,omitempty"`
-	Keepalive           int       `json:"keepalive"`
-	State               string    `json:"state"`
+	ID             uuid.UUID `json:"id"`
+	Name           string    `json:"name"`
+	Node           string    `json:"node"`
+	OwnerID        uuid.UUID `json:"owner_id"`
+	WGPublicKey    string    `json:"wg_public_key"`
+	WGPreSharedKey string    `json:"-"`
+	GWPrivateKey   string    `json:"-"`
+	GWPublicKey    string    `json:"gw_public_key"`
+	TunnelIPv4     string    `json:"tunnel_ipv4"`
+	TunnelIPv6     string    `json:"tunnel_ipv6"`
+	Endpoint       *string   `json:"endpoint,omitempty"`
+	Transport      string    `json:"transport"`
+	ListenPort     int       `json:"listen_port"`
+	Params         []byte    `json:"params,omitempty"`
+	Keepalive      int       `json:"keepalive"`
+	State          string    `json:"state"`
 }
 
 type Forward struct {
@@ -139,24 +135,18 @@ func (s *Store) HostsByNode(ctx context.Context, node string) ([]Host, error) {
 }
 
 func (s *Store) HostsByUser(ctx context.Context, uid uuid.UUID) ([]Host, error) {
-	// The invited-consumer branch excludes the owner on purpose: a host whose
-	// consumer is its own owner is a single-owner setup, and it must appear
-	// once — under its owner — not twice.
-	return scanHosts(s.Pool.Query(ctx, hostCols+
-		` WHERE owner_id=$1 OR (consumer_id=$1 AND consumer_id <> owner_id) ORDER BY created_at`, uid))
+	return scanHosts(s.Pool.Query(ctx, hostCols+` WHERE owner_id=$1 ORDER BY created_at`, uid))
 }
 
-const hostCols = `SELECT id, name, node, owner_id, consumer_id, wg_public_key, wg_preshared_key,
+const hostCols = `SELECT id, name, node, owner_id, wg_public_key, wg_preshared_key,
 	gw_private_key, gw_public_key, tunnel_ipv4::text, tunnel_ipv6::text,
-	consumer_wg_public_key, consumer_tunnel_ipv4::text, consumer_tunnel_ipv6::text,
 	endpoint, transport, listen_port, params, keepalive, state FROM hosts`
 
 func scanHost(r pgx.Row) (*Host, error) {
 	var h Host
-	err := r.Scan(&h.ID, &h.Name, &h.Node, &h.OwnerID, &h.ConsumerID, &h.WGPublicKey,
+	err := r.Scan(&h.ID, &h.Name, &h.Node, &h.OwnerID, &h.WGPublicKey,
 		&h.WGPreSharedKey, &h.GWPrivateKey, &h.GWPublicKey, &h.TunnelIPv4,
-		&h.TunnelIPv6, &h.ConsumerWGPublicKey, &h.ConsumerTunnelIPv4,
-		&h.ConsumerTunnelIPv6, &h.Endpoint, &h.Transport, &h.ListenPort,
+		&h.TunnelIPv6, &h.Endpoint, &h.Transport, &h.ListenPort,
 		&h.Params, &h.Keepalive, &h.State)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -185,15 +175,13 @@ func (s *Store) CreateHost(ctx context.Context, h *Host) error {
 		h.Params = []byte("{}") // params jsonb NOT NULL default
 	}
 	err := s.Pool.QueryRow(ctx,
-		`INSERT INTO hosts (name, node, owner_id, consumer_id, wg_public_key, wg_preshared_key,
+		`INSERT INTO hosts (name, node, owner_id, wg_public_key, wg_preshared_key,
 		   gw_private_key, gw_public_key, tunnel_ipv4, tunnel_ipv6,
-		   consumer_wg_public_key, consumer_tunnel_ipv4, consumer_tunnel_ipv6,
 		   endpoint, transport, listen_port, params, keepalive, state)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'active')
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'active')
 		 RETURNING id`,
-		h.Name, h.Node, h.OwnerID, h.ConsumerID, h.WGPublicKey, h.WGPreSharedKey,
+		h.Name, h.Node, h.OwnerID, h.WGPublicKey, h.WGPreSharedKey,
 		h.GWPrivateKey, h.GWPublicKey, h.TunnelIPv4, h.TunnelIPv6,
-		h.ConsumerWGPublicKey, h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6,
 		h.Endpoint, h.Transport, h.ListenPort, h.Params, h.Keepalive).
 		Scan(&h.ID)
 	if err != nil {
@@ -212,19 +200,8 @@ func (s *Store) CreateHost(ctx context.Context, h *Host) error {
 	return err
 }
 
-func (s *Store) SetHostConsumerKey(ctx context.Context, id uuid.UUID, pubKey string) error {
-	_, err := s.Pool.Exec(ctx,
-		`UPDATE hosts SET consumer_wg_public_key=$2, updated_at=now() WHERE id=$1`, id, pubKey)
-	return err
-}
-
 func (s *Store) UpdateHostState(ctx context.Context, id uuid.UUID, state string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET state=$2, updated_at=now() WHERE id=$1`, id, state)
-	return err
-}
-
-func (s *Store) UpdateHostConsumer(ctx context.Context, id uuid.UUID, consumer uuid.UUID) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE hosts SET consumer_id=$2, updated_at=now() WHERE id=$1 AND owner_id<>$2`, id, consumer)
 	return err
 }
 
@@ -310,8 +287,7 @@ func (s *Store) UsedTunnelIPs(ctx context.Context, node string) (map[string]bool
 	rows, err := s.Pool.Query(ctx,
 		// host() strips the netmask: inet::text keeps "/32" and would
 		// never match the bare IPs the allocator compares against.
-		`SELECT host(tunnel_ipv4)::text, host(tunnel_ipv6)::text,
-		        host(consumer_tunnel_ipv4)::text, host(consumer_tunnel_ipv6)::text
+		`SELECT host(tunnel_ipv4)::text, host(tunnel_ipv6)::text
 		 FROM hosts WHERE node=$1`, node)
 	if err != nil {
 		return nil, nil, err
@@ -320,17 +296,10 @@ func (s *Store) UsedTunnelIPs(ctx context.Context, node string) (map[string]bool
 	v4, v6 := map[string]bool{}, map[string]bool{}
 	for rows.Next() {
 		var a, b string
-		var c, d *string
-		if err := rows.Scan(&a, &b, &c, &d); err != nil {
+		if err := rows.Scan(&a, &b); err != nil {
 			return nil, nil, err
 		}
 		v4[a], v6[b] = true, true
-		if c != nil {
-			v4[*c] = true
-		}
-		if d != nil {
-			v6[*d] = true
-		}
 	}
 	return v4, v6, rows.Err()
 }
@@ -415,9 +384,9 @@ func (s *Store) TouchToken(ctx context.Context, id uuid.UUID) {
 	_, _ = s.Pool.Exec(ctx, `UPDATE tokens SET last_used_at=now() WHERE id=$1`, id)
 }
 
-// Users lists users for panel invitations. Admins see everyone; a regular
-// caller gets the same list (names and ids are already public to any
-// authenticated user who can invite a consumer by name).
+// Users lists users for admin moderation. The API gates it to admins: there
+// is no invitation flow any more, and a plain user has no need to enumerate
+// every account on the instance.
 func (s *Store) Users(ctx context.Context, q string) ([]User, error) {
 	rows, err := s.Pool.Query(ctx,
 		`SELECT id, authentik_sub, display_name, is_admin FROM users
@@ -473,31 +442,15 @@ func (s *Store) Events(ctx context.Context, userID *uuid.UUID, limit int) ([]Eve
 	return out, rows.Err()
 }
 
-// UpdateHostFields applies the PATCH surface: endpoint, keepalive and the
-// invited consumer are the only mutable knobs after creation.
-//
-// Changing the consumer MUST drop their registered BYOK key and tunnel IPs:
-// otherwise the previous consumer keeps a live [Peer] on the gateway with the
-// same preshared key, and the new consumer inherits a keypair they do not own.
-// The CASE expressions read the pre-update row, so the comparison is against
-// the outgoing consumer.
-func (s *Store) UpdateHostFields(ctx context.Context, id uuid.UUID, endpoint *string, keepalive *int, consumer *uuid.UUID) error {
+// UpdateHostFields applies the PATCH surface: endpoint and keepalive are the
+// only mutable knobs after creation.
+func (s *Store) UpdateHostFields(ctx context.Context, id uuid.UUID, endpoint *string, keepalive *int) error {
 	ct, err := s.Pool.Exec(ctx,
 		`UPDATE hosts SET
 		   endpoint    = COALESCE($2, endpoint),
 		   keepalive   = COALESCE($3, keepalive),
-		   consumer_id = COALESCE($4::uuid, consumer_id),
-		   consumer_wg_public_key =
-		     CASE WHEN $4::uuid IS NOT NULL AND $4::uuid <> consumer_id
-		          THEN NULL ELSE consumer_wg_public_key END,
-		   consumer_tunnel_ipv4 =
-		     CASE WHEN $4::uuid IS NOT NULL AND $4::uuid <> consumer_id
-		          THEN NULL ELSE consumer_tunnel_ipv4 END,
-		   consumer_tunnel_ipv6 =
-		     CASE WHEN $4::uuid IS NOT NULL AND $4::uuid <> consumer_id
-		          THEN NULL ELSE consumer_tunnel_ipv6 END,
 		   updated_at  = now()
-		 WHERE id=$1`, id, endpoint, keepalive, consumer)
+		 WHERE id=$1`, id, endpoint, keepalive)
 	if err != nil {
 		return err
 	}

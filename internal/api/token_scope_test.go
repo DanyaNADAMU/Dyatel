@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 // string avoids sprinkling uuid.String() through every URL.
 type hostRef struct{ ID string }
 
-func newHostFor(t *testing.T, s *Server, sub, consumerID string) hostRef {
+func newHostFor(t *testing.T, s *Server, sub string) hostRef {
 	t.Helper()
 	// Host names are capped at 11 characters by the interface namespace
 	// (wgd-/awd- prefix), so the unique part is short.
@@ -24,9 +23,6 @@ func newHostFor(t *testing.T, s *Server, sub, consumerID string) hostRef {
 		"name":          name,
 		"wg_public_key": "aGVsbG8gd29ybGQgMTIzNDU2Nzg5MEFCQ0RFRg==",
 		"transport":     "wireguard",
-	}
-	if consumerID != "" {
-		in["consumer_id"] = consumerID
 	}
 	rec := do(t, s, "POST", "/api/v1/hosts", sub, "", in)
 	if rec.Code != 200 && rec.Code != 201 {
@@ -68,7 +64,7 @@ func mintToken(t *testing.T, s *Server, sub string, body map[string]any) (*httpt
 func TestCreateScopedTokenValidation(t *testing.T) {
 	s := testServer(t)
 	owner := "scope-owner@example.test"
-	h := newHostFor(t, s, owner, "")
+	h := newHostFor(t, s, owner)
 
 	cases := []struct {
 		name string
@@ -110,8 +106,8 @@ func TestCreateScopedTokenValidation(t *testing.T) {
 func TestHostReadTokenIsCaged(t *testing.T) {
 	s := testServer(t)
 	owner := "cage-owner@example.test"
-	mine := newHostFor(t, s, owner, "")
-	other := newHostFor(t, s, owner, "")
+	mine := newHostFor(t, s, owner)
+	other := newHostFor(t, s, owner)
 
 	rec, tok := mintToken(t, s, owner, map[string]any{"label": "runtime", "scope": "host_read", "host_id": mine.ID})
 	if rec.Code != 200 {
@@ -125,15 +121,11 @@ func TestHostReadTokenIsCaged(t *testing.T) {
 		{"GET", "/api/v1/hosts/" + mine.ID},
 		{"GET", "/api/v1/hosts/" + mine.ID + "/"},
 		{"GET", "/api/v1/hosts/" + mine.ID + "/config/client"},
-		{"GET", "/api/v1/hosts/" + mine.ID + "/config/consumer"},
 		{"GET", "/api/v1/hosts/" + mine.ID + "/forwards"},
 		{"GET", "/api/v1/hosts/" + mine.ID + "/forwards/"},
 	}
 	for _, a := range allowed {
-		// /config/consumer answers 412 until the consumer key is registered;
-		// the point here is that the scope guard let the request through.
-		rec := tokenReq(t, s, a.method, a.path, tok.Token, nil)
-		if rec.Code != 200 && (rec.Code != 412 || !strings.HasSuffix(a.path, "/config/consumer")) {
+		if rec := tokenReq(t, s, a.method, a.path, tok.Token, nil); rec.Code != 200 {
 			t.Errorf("%s %s: got %d: %s", a.method, a.path, rec.Code, rec.Body)
 		}
 	}
@@ -192,7 +184,7 @@ func TestHostReadTokenIsCaged(t *testing.T) {
 func TestAdminScopedTokenStaysBound(t *testing.T) {
 	s := testServer(t)
 	owner := "admin-scope-owner@example.test"
-	h := newHostFor(t, s, owner, "")
+	h := newHostFor(t, s, owner)
 
 	// Break-glass admin (Basic) mints the scoped token for that host.
 	rec := do(t, s, "POST", "/api/v1/tokens", "", "correcthorse", map[string]any{
@@ -224,7 +216,7 @@ func TestAdminScopedTokenStaysBound(t *testing.T) {
 func TestHostDeleteCascadesScopedToken(t *testing.T) {
 	s := testServer(t)
 	owner := "cascade-owner@example.test"
-	h := newHostFor(t, s, owner, "")
+	h := newHostFor(t, s, owner)
 	rec, tok := mintToken(t, s, owner, map[string]any{"label": "runtime", "scope": "host_read", "host_id": h.ID})
 	if rec.Code != 200 {
 		t.Fatalf("mint: %d %s", rec.Code, rec.Body)
@@ -234,31 +226,5 @@ func TestHostDeleteCascadesScopedToken(t *testing.T) {
 	}
 	if rec := tokenReq(t, s, "GET", "/api/v1/me", tok.Token, nil); rec.Code != 401 {
 		t.Fatalf("token of deleted host still authenticates: %d", rec.Code)
-	}
-}
-
-// TestConsumerCanMintScopedToken: the consumer side of a tunnel also runs
-// `dyatelctl up`, so it needs a runtime token for the host it consumes.
-func TestConsumerCanMintScopedToken(t *testing.T) {
-	s := testServer(t)
-	owner := "cons-owner@example.test"
-	consumerSub := "cons-user@example.test"
-	rec := do(t, s, "GET", "/api/v1/me", consumerSub, "", nil)
-	var cu struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &cu); err != nil {
-		t.Fatal(err)
-	}
-	h := newHostFor(t, s, owner, cu.ID)
-
-	rec, tok := mintToken(t, s, consumerSub, map[string]any{"label": "runtime", "scope": "host_read", "host_id": h.ID})
-	if rec.Code != 200 {
-		t.Fatalf("consumer mint: %d %s", rec.Code, rec.Body)
-	}
-	// Scope passes the guard; the payload itself is still 412 until the
-	// consumer key is registered (that is the tunnel's own precondition).
-	if rec := tokenReq(t, s, "GET", "/api/v1/hosts/"+h.ID+"/config/consumer", tok.Token, nil); rec.Code != 200 && rec.Code != 412 {
-		t.Fatalf("consumer config via scoped token: %d %s", rec.Code, rec.Body)
 	}
 }

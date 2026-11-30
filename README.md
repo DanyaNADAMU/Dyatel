@@ -90,8 +90,8 @@ for boot-without-login run `sudo loginctl enable-linger $USER` once (or pass
 `--linger`). After this point the server is optional: the client keeps
 forwarding from its cache while the control plane is down.
 
-For an invited **consumer** the same setup runs with
-`--host <name> --side consumer` once its key is registered.
+Everything friends can reach is a published forward — they need no tunnel
+client of their own.
 
 ### Step 4: Publish a port
 ```bash
@@ -179,8 +179,7 @@ The declarative path: one `dyatel-core` daemon per proxer reconciles the
 whole topology from Postgres — peers, firewall rules, NAT and rendered
 configs — while the CLI and the web panel stay thin API clients
 ([RFC](docs/RFC-core.md)). Roles: **server** (Postgres + panel), **proxer**
-(public gateway), **client** (the NAT-behind machine being published) and an
-optional **consumer** (invited private access).
+(public gateway) and **client** (the NAT-behind machine being published).
 
 ```bash
 # CLI: personal access token from the panel, no admin password in scripts

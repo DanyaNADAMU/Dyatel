@@ -307,17 +307,14 @@ func (c *Client) ListEvents(limit int) ([]Event, error) {
 	return evs, json.Unmarshal(raw, &evs)
 }
 
-// PatchHost edits the mutable host knobs (endpoint, keepalive, consumer).
-func (c *Client) PatchHost(id string, endpoint *string, keepalive *int, consumerID *string) (Host, error) {
+// PatchHost edits the mutable host knobs (endpoint, keepalive).
+func (c *Client) PatchHost(id string, endpoint *string, keepalive *int) (Host, error) {
 	body := map[string]any{}
 	if endpoint != nil {
 		body["endpoint"] = *endpoint
 	}
 	if keepalive != nil {
 		body["keepalive"] = *keepalive
-	}
-	if consumerID != nil {
-		body["consumer_id"] = *consumerID
 	}
 	raw, err := c.Do(http.MethodPatch, "/hosts/"+id, body)
 	if err != nil {
@@ -332,24 +329,20 @@ func (c *Client) PatchHost(id string, endpoint *string, keepalive *int, consumer
 // here pin the same names so a casing drift fails loudly instead of relying
 // on encoding/json's case-insensitive fallback.
 type Host struct {
-	ID                  string          `json:"id"`
-	Name                string          `json:"name"`
-	Node                string          `json:"node"`
-	OwnerID             string          `json:"owner_id"`
-	ConsumerID          string          `json:"consumer_id"`
-	WGPublicKey         string          `json:"wg_public_key"`
-	GWPublicKey         string          `json:"gw_public_key"`
-	TunnelIPv4          string          `json:"tunnel_ipv4"`
-	TunnelIPv6          string          `json:"tunnel_ipv6"`
-	ConsumerWGPublicKey *string         `json:"consumer_wg_public_key,omitempty"`
-	ConsumerTunnelIPv4  *string         `json:"consumer_tunnel_ipv4,omitempty"`
-	ConsumerTunnelIPv6  *string         `json:"consumer_tunnel_ipv6,omitempty"`
-	Endpoint            *string         `json:"endpoint,omitempty"`
-	Transport           string          `json:"transport"`
-	ListenPort          int             `json:"listen_port"`
-	Params              json.RawMessage `json:"params,omitempty"`
-	Keepalive           int             `json:"keepalive"`
-	State               string          `json:"state"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Node        string          `json:"node"`
+	OwnerID     string          `json:"owner_id"`
+	WGPublicKey string          `json:"wg_public_key"`
+	GWPublicKey string          `json:"gw_public_key"`
+	TunnelIPv4  string          `json:"tunnel_ipv4"`
+	TunnelIPv6  string          `json:"tunnel_ipv6"`
+	Endpoint    *string         `json:"endpoint,omitempty"`
+	Transport   string          `json:"transport"`
+	ListenPort  int             `json:"listen_port"`
+	Params      json.RawMessage `json:"params,omitempty"`
+	Keepalive   int             `json:"keepalive"`
+	State       string          `json:"state"`
 }
 
 // DecodedParams returns the transport params as the JSON object the owner
@@ -385,7 +378,6 @@ type CreateHostRequest struct {
 	PreferredPort int             `json:"preferred_port,omitempty"`
 	WGPublicKey   string          `json:"wg_public_key,omitempty"` // BYOK
 	Transport     string          `json:"transport,omitempty"`
-	ConsumerID    string          `json:"consumer_id"`
 	Keepalive     int             `json:"keepalive,omitempty"` // 0 lets the daemon apply its default (25)
 	Params        json.RawMessage `json:"params,omitempty"`    // awg obfuscation knobs
 }
@@ -427,36 +419,30 @@ func (c *Client) SetState(id, state string) error {
 	return err
 }
 
-func (c *Client) RegisterConsumerKey(id, publicKey string) error {
-	_, err := c.Do(http.MethodPost, "/hosts/"+id+"/consumer-key",
-		map[string]string{"wg_public_key": publicKey})
-	return err
-}
-
 // ClientConfig returns the client-side wg-quick configuration (text/plain):
 // the machine behind NAT that the proxer forwards public ports to.
 func (c *Client) ClientConfig(id string) ([]byte, error) {
 	return c.Do(http.MethodGet, "/hosts/"+id+"/config/client", nil)
 }
 
-// ConsumerConfig returns the consumer-side configuration. The daemon answers
-// 412 until the consumer key is registered; that surfaces as *APIError.
-func (c *Client) ConsumerConfig(id string) ([]byte, error) {
-	return c.Do(http.MethodGet, "/hosts/"+id+"/config/consumer", nil)
+// XrayConfig returns the xray-vless configuration for the operator side.
+// Other transports answer 400; that surfaces as *APIError.
+func (c *Client) XrayConfig(id string) ([]byte, error) {
+	return c.Do(http.MethodGet, "/hosts/"+id+"/config/xray", nil)
 }
 
-// Config returns the rendered config for one side of a host, so callers
-// that already know the side do not repeat the switch. An empty side is
-// rejected rather than silently defaulting: fetching the wrong side is a
-// a confusing 403 far away from the call site.
-func (c *Client) Config(id, side string) ([]byte, error) {
-	switch side {
+// Config returns the rendered config for a host kind, so callers that already
+// know the kind do not repeat the switch. An empty kind is rejected rather
+// than silently defaulting: fetching the wrong kind is a confusing 403 far
+// away from the call site.
+func (c *Client) Config(id, kind string) ([]byte, error) {
+	switch kind {
 	case "client":
 		return c.ClientConfig(id)
-	case "consumer":
-		return c.ConsumerConfig(id)
+	case "xray":
+		return c.XrayConfig(id)
 	}
-	return nil, fmt.Errorf("unknown config side %q (want client or consumer)", side)
+	return nil, fmt.Errorf("unknown config kind %q (want client or xray)", kind)
 }
 
 // Forward mirrors the daemon wire format (same untagged-store serialization

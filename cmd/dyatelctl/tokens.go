@@ -147,7 +147,7 @@ var reconcileCmd = &cobra.Command{
 
 var usersCmd = &cobra.Command{
 	Use:   "users",
-	Short: "Search the user directory (for consumer invitations)",
+	Short: "Search the user directory (admin only)",
 }
 
 var usersListCmd = &cobra.Command{

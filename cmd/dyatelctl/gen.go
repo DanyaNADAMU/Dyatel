@@ -27,7 +27,7 @@ import (
 var genCmd = &cobra.Command{
 	Use:   "gen",
 	Short: "Render host configs offline (no daemon, no database)",
-	Long: "gen renders proxer/client/consumer configs from flags alone.\n\n" +
+	Long: "gen renders proxer/client configs from flags alone.\n\n" +
 		"It never contacts the daemon: the renderers are pure functions\n" +
 		"over a store.Host struct, so PG, Authentik and the daemon are a\n" +
 		"convenience (Tier 1), not a requirement (Tier 0 = playbook + gen).",
@@ -57,9 +57,6 @@ func init() {
 		f.String("listen-ip", "", "proxer tunnel IP (default: first host of DYATEL_TUNNEL_V4)")
 		f.String("tunnel4", "", "client tunnel IPv4/32 (default: next free in DYATEL_TUNNEL_V4 after listen-ip)")
 		f.String("tunnel6", "", "client tunnel IPv6/128 (default: derived from DYATEL_TUNNEL_V6)")
-		f.String("consumer-tunnel4", "", "consumer tunnel IPv4 (default: client IP +1)")
-		f.String("consumer-tunnel6", "", "consumer tunnel IPv6 (default: client IP +1)")
-		f.String("consumer-pubkey", "", "consumer wg public key (BYOK, consumer config only)")
 		f.String("client-pubkey", "", "client wg public key (BYOK; adds the client peer to the proxer config)")
 		f.String("params", "{}", "transport params JSON (amneziawg junk header)")
 		f.String("psk", "", "preshared key (default: generate fresh)")
@@ -182,7 +179,6 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		Name:           name,
 		Node:           c.Node,
 		OwnerID:        uuid.Nil,
-		ConsumerID:     uuid.Nil,
 		WGPreSharedKey: psk,
 		GWPrivateKey:   gwPriv,
 		GWPublicKey:    gwPub,
@@ -195,20 +191,6 @@ func genHost(cmd *cobra.Command) (store.Host, *config.Config, error) {
 		State:          "active",
 	}
 
-	// Consumer side: BYOK public key + tunnel IPs (consumer config only).
-	if ck, _ := f.GetString("consumer-pubkey"); ck != "" {
-		ct4, _ := f.GetString("consumer-tunnel4")
-		ct6, _ := f.GetString("consumer-tunnel6")
-		if ct4 == "" {
-			ct4 = nextIP(net.ParseIP(strings.TrimSuffix(t4, "/32")).To4(), 1).String()
-		}
-		if ct6 == "" {
-			ct6 = nextIP(net.ParseIP(strings.TrimSuffix(t6, "/128")), 1).String()
-		}
-		h.ConsumerWGPublicKey = &ck
-		h.ConsumerTunnelIPv4 = &ct4
-		h.ConsumerTunnelIPv6 = &ct6
-	}
 	// Client BYOK key: registered out-of-band (no daemon here), it only
 	// decides whether the proxer config carries a client peer at all.
 	if pk, _ := f.GetString("client-pubkey"); pk != "" {
@@ -256,24 +238,8 @@ func runGenWG(cmd *cobra.Command, args []string) error {
 		"PrivateKey = "+wireguard.PrivateKeyPlaceholder,
 		"PrivateKey = <fill-client-private-key-here>", 1))
 
-	var consumerCfg []byte
-	if h.ConsumerWGPublicKey != nil {
-		consumerCfg, err = wg.RenderConsumerConfig(h)
-		if err != nil {
-			return fmt.Errorf("consumer config: %w", err)
-		}
-		consumerCfg = []byte(strings.Replace(string(consumerCfg),
-			"PrivateKey = "+wireguard.PrivateKeyPlaceholder,
-			"PrivateKey = <fill-consumer-private-key-here>", 1))
-	}
-
 	printGenOut(cmd, "proxer (gw) config", gwCfg)
 	printGenOut(cmd, "client config", clientCfg)
-	if consumerCfg != nil {
-		printGenOut(cmd, "consumer config", consumerCfg)
-	} else {
-		fmt.Fprintln(cmd.OutOrStdout(), "# consumer config: register a consumer BYOK key (--consumer-pubkey) to render it")
-	}
 	fmt.Fprintf(cmd.OutOrStdout(), "# proxer gw private key (generated): %s\n", h.GWPrivateKey)
 	fmt.Fprintf(cmd.OutOrStdout(), "# psk (generated): %s\n", h.WGPreSharedKey)
 	return nil
@@ -363,14 +329,14 @@ func runGenXray(cmd *cobra.Command, args []string) error {
 			})
 		}
 	}
-	consumerCfg, err := xr.RenderConsumerConfig(h, forwards)
+	clientXrayCfg, err := xr.RenderXrayClientConfig(h, forwards)
 	if err != nil {
-		return fmt.Errorf("consumer config: %w", err)
+		return fmt.Errorf("xray client config: %w", err)
 	}
 
 	printGenOut(cmd, "proxer (server) config", srvCfg)
 	printGenOut(cmd, "client note", clientNote)
-	printGenOut(cmd, "consumer config", consumerCfg)
+	printGenOut(cmd, "xray client config", clientXrayCfg)
 	fmt.Fprintf(cmd.OutOrStdout(), "# vless uuid (generated): %s\n", id)
 	return nil
 }

@@ -34,7 +34,7 @@
 
 # Interface management is opt-out: a core node owns its tunnels via the
 # reconcile loop and only needs the userspace toolkit shipped above.
-- name: Manage the static AmneziaWG interface (consumer nodes)
+- name: Manage the static AmneziaWG interface (static-peer nodes)
   when: dyatel_node_awg_manage_interface | default(true)
   block:
     - name: Check if AmneziaWG node private key exists

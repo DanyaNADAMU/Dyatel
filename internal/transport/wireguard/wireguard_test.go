@@ -66,32 +66,6 @@ func TestRenderClientConfig(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfigGatesOnConsumer(t *testing.T) {
-	w := testWG()
-	h := testHost("myhost", "wireguard")
-	if _, err := w.RenderConsumerConfig(h); err == nil {
-		t.Fatal("expected error without consumer key")
-	}
-	pub := "cPubKey1234567890cPubKey1234567890cU="
-	h.ConsumerWGPublicKey = &pub
-	v4, v6 := "10.66.66.3/32", "fd66:66::3/128"
-	h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &v4, &v6
-	cfgB, err := w.RenderConsumerConfig(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(cfgB)
-	for _, want := range []string{
-		"Address = 10.66.66.3/32, fd66:66::3/128",
-		"AllowedIPs = 10.66.66.2/32, fd66:66::2/128",
-		PrivateKeyPlaceholder,
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %q in:\n%s", want, s)
-		}
-	}
-}
-
 func TestRenderGWConfigSuspendedNil(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "wireguard")
@@ -158,22 +132,6 @@ func TestRenderClientConfigAWGBadParams(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfigAWG(t *testing.T) {
-	w := testWG()
-	h := testHost("myhost", "amneziawg")
-	pub := "cPubKey1234567890cPubKey1234567890cU="
-	h.ConsumerWGPublicKey = &pub
-	v4, v6 := "10.77.77.3/32", "fd77:77::3/128"
-	h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &v4, &v6
-	cfgB, err := w.RenderConsumerConfig(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := string(cfgB); !strings.Contains(s, "Jc = 4") || !strings.Contains(s, "S3 = 171") {
-		t.Errorf("consumer config missing awg params:\n%s", s)
-	}
-}
-
 func TestRenderGWConfigAWG(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "amneziawg")
@@ -194,7 +152,6 @@ func TestRenderGWConfigEmptyClientKeyOmitsPeer(t *testing.T) {
 	w := testWG()
 	h := testHost("myhost", "wireguard")
 	h.WGPublicKey = "" // BYOK key not registered yet
-	h.ConsumerWGPublicKey = nil
 	cfgB, err := w.RenderGWConfig(h)
 	if err != nil {
 		t.Fatal(err)
@@ -223,17 +180,6 @@ func TestRenderEndpointPrefersPublicIPv4(t *testing.T) {
 	if !strings.Contains(string(client), "Endpoint = 195.58.153.219:51820") ||
 		strings.Contains(string(client), "api.nada.mu") {
 		t.Fatalf("client endpoint ignored the public IPv4:\n%s", client)
-	}
-
-	pub := "cPubKey1234567890cPubKey1234567890cU="
-	v4, v6 := "10.66.66.3/32", "fd66:66::3/128"
-	h.ConsumerWGPublicKey, h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &pub, &v4, &v6
-	consumer, err := w4.RenderConsumerConfig(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(consumer), "Endpoint = 195.58.153.219:51820") {
-		t.Fatalf("consumer endpoint ignored the public IPv4:\n%s", consumer)
 	}
 
 	// Without a configured address the hostname is the fallback.

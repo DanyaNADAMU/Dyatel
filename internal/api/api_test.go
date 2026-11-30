@@ -190,26 +190,12 @@ func TestUnauthenticatedIs401(t *testing.T) {
 	}
 }
 
-// TestHostLifecycle exercises the owner flow: create (BYOK proxer key,
-// consumer invitation), fetch, list visibility for owner vs stranger, and
-// delete. The consumer is a third identity, created lazily via /me.
+// TestHostLifecycle exercises the owner flow: create (BYOK proxer key), fetch,
+// list visibility for owner vs stranger, and delete.
 func TestHostLifecycle(t *testing.T) {
 	s := testServer(t)
 	owner := "owner@example.test"
-	consumerSub := "consumer@example.test"
 	stranger := "stranger@example.test"
-
-	// Create the consumer user lazily via the trusted-header path.
-	rec := do(t, s, "GET", "/api/v1/me", consumerSub, "", nil)
-	if rec.Code != 200 {
-		t.Fatalf("create consumer via /me: got %d: %s", rec.Code, rec.Body)
-	}
-	var consumer struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &consumer); err != nil {
-		t.Fatal(err)
-	}
 
 	in := map[string]any{
 		// Unique name: the test DB is shared across runs, and hosts_name_key
@@ -217,9 +203,8 @@ func TestHostLifecycle(t *testing.T) {
 		"name":          "lifecycle-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		"wg_public_key": "aGVsbG8gd29ybGQgMTIzNDU2Nzg5MEFCQ0RFRg==",
 		"transport":     "wireguard",
-		"consumer_id":   consumer.ID,
 	}
-	rec = do(t, s, "POST", "/api/v1/hosts", owner, "", in)
+	rec := do(t, s, "POST", "/api/v1/hosts", owner, "", in)
 	if rec.Code != 200 && rec.Code != 201 {
 		t.Fatalf("createHost: got %d: %s", rec.Code, rec.Body)
 	}
@@ -294,21 +279,13 @@ func TestForwardDNSLifecycle(t *testing.T) {
 	s := testServer(t)
 	s.cfg.DNSZone = "test.nada.mu"
 	owner := "dns-owner@example.test"
-	consRec := do(t, s, "GET", "/api/v1/me", "dns-cons@example.test", "", nil)
-	if consRec.Code != 200 {
-		t.Fatalf("provision consumer: %d", consRec.Code)
-	}
-	var cons struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(consRec.Body.Bytes(), &cons)
+	stranger := "dns-stranger@example.test"
 
 	hName := "dns-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	hRec := do(t, s, "POST", "/api/v1/hosts", owner, "", map[string]any{
 		"name":          hName,
 		"wg_public_key": "aGVsbG8gd29ybGQgMTIzNDU2Nzg5MEFCQ0RFRg==",
 		"transport":     "wireguard",
-		"consumer_id":   cons.ID,
 	})
 	if hRec.Code != 200 && hRec.Code != 201 {
 		t.Fatalf("create host: %d %s", hRec.Code, hRec.Body)
@@ -329,9 +306,9 @@ func TestForwardDNSLifecycle(t *testing.T) {
 	_ = json.Unmarshal(fRec.Body.Bytes(), &fwd)
 
 	sub := "play-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	// Stranger / consumer cannot bind DNS on someone else's forward.
-	if rec := do(t, s, "POST", "/api/v1/forwards/"+fwd.ID.String()+"/dns", "dns-cons@example.test", "", map[string]string{"name": sub}); rec.Code != 403 {
-		t.Fatalf("consumer set dns: got %d, want 403", rec.Code)
+	// A stranger cannot bind DNS on someone else's forward.
+	if rec := do(t, s, "POST", "/api/v1/forwards/"+fwd.ID.String()+"/dns", stranger, "", map[string]string{"name": sub}); rec.Code != 403 {
+		t.Fatalf("stranger set dns: got %d, want 403", rec.Code)
 	}
 
 	dRec := do(t, s, "POST", "/api/v1/forwards/"+fwd.ID.String()+"/dns", owner, "", map[string]string{"name": sub})
@@ -358,7 +335,7 @@ func TestForwardDNSLifecycle(t *testing.T) {
 		t.Fatalf("duplicate dns name: got %d %s, want 409", rec.Code, rec.Body)
 	}
 
-	listRec := do(t, s, "GET", "/api/v1/hosts/"+h.ID.String()+"/dns", "dns-cons@example.test", "", nil)
+	listRec := do(t, s, "GET", "/api/v1/hosts/"+h.ID.String()+"/dns", owner, "", nil)
 	if listRec.Code != 200 {
 		t.Fatalf("list host dns: %d %s", listRec.Code, listRec.Body)
 	}

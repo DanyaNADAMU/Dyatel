@@ -1,9 +1,8 @@
 # Attaching Your Machine to Dyatel
 
 This guide walks a **client** (the person who runs the machine behind NAT
-that will be exposed) and a **consumer** (the invited person who dials the
-tunnel privately) from zero to a working public endpoint. Two paths exist for
-both sides: the **Tier-0 offline path** (no daemon, no database, no account —
+that will be exposed) from zero to a working public endpoint. Two paths
+exist: the **Tier-0 offline path** (no daemon, no database, no account —
 just rendering and `wg-quick`) and the **Tier-1 managed path** (the daemon
 tracks state, opens firewall rules and re-applies drift).
 
@@ -14,7 +13,6 @@ Terminology (RFC §1.1):
 | **Server** (`сервер`) | the control plane: PostgreSQL + the web panel (Authentik beside it) — you do not set it up here |
 | **Proxer** (`проксер`) | the public-address gateway that receives your traffic and forwards it into the tunnel — run by the operator |
 | **Client** (`клиент`) | **your** machine behind NAT: it owns the host row and publishes forwards |
-| **Consumer** (`потребитель`) | an optional invited peer that dials the same tunnel for private access |
 
 **Transports:** AmneziaWG is the default (`--transport amneziawg` is implied);
 plain WireGuard is a first-class alternative (`--transport wireguard`). Pick
@@ -64,7 +62,6 @@ forwards, proves the tunnel handshake, and installs
 
 - Reuse an existing host: add `--host <name>` (its private key must already be
   on the machine, or pass `--key FILE`).
-- Consumer side: `--host <name> --side consumer` after the key is registered.
 - Boot without login: `--linger` (runs `sudo loginctl enable-linger` once) or
   run that command yourself later; `setup` prints the hint otherwise.
 - No control plane at all: `--config <exported.conf>` and no token.
@@ -124,8 +121,8 @@ For AmneziaWG use `awg genkey | tee ... | awg pubkey`.
 ### 1.2 Create the host
 
 **Managed (panel).** Sign in at `https://dyatel.<domain>`, press **Add
-host**, paste the public key, pick the consumer from the directory and choose
-the transport (AmneziaWG is preselected).
+host**, paste the public key and choose the transport (AmneziaWG is
+preselected).
 
 **Managed (CLI).**
 
@@ -136,7 +133,6 @@ export DYATEL_API=https://dyatel.<domain>
 dyatelctl hosts create --name tiny-mc \
   --wg-pubkey "$(cat /etc/dyatel-client.key.pub)" \
   --transport amneziawg             # or wireguard; the default is amneziawg
-  --consumer-id <consumer-uuid>     # `dyatelctl users list <name>`
 ```
 
 **Tier 0 (no daemon at all).** Render all sides offline:
@@ -170,10 +166,6 @@ wg genkey > ~/.config/dyatel.key && chmod 600 ~/.config/dyatel.key   # BYOK key
 wg pubkey < ~/.config/dyatel.key        # this is what the host registers (BYOK)
 dyatelctl up <host-id> --key ~/.config/dyatel.key
 ```
-
-For an invited **consumer** the key is registered first:
-`dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < key)"`,
-then the same `up` command runs; the daemon serves `/config/consumer`.
 
 `up` pulls the rendered config, re-syncs the published **config and forwards**
 every 15s and keeps the tunnel alive on its own; forwards are bridged to
@@ -253,58 +245,31 @@ Players now connect to `<proxer-ip>:25565` or the DNS name you bound.
 
 ---
 
-## 2. Consumer: consume a tunnel privately
+## 2. Who else can reach the machine
 
-1. The client invites you as the host's consumer (panel: directory picker;
-   CLI: `--consumer-id`). A host has exactly one consumer.
-2. Generate your keypair locally and register the public half:
+Everything the outside world can reach is a **forward** published by the
+client (§1.6). There is no second, invited peer: the proxer DNATs public
+traffic into the client's tunnel and the client answers on its tunnel
+address. To share a Minecraft server with friends, publish `25565/tcp` (and
+`19132/udp` for Bedrock) and hand out the proxer address or the DNS name you
+bound — they need no tunnel client at all.
 
-   ```bash
-   wg genkey | tee /etc/dyatel-consumer.key | wg pubkey
-   dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(cat /etc/dyatel-consumer.key.pub)"
-   ```
+> **Removed in v3.0.0.** Up to v2.x a host could additionally name one
+> Authentik user as an invited *consumer*: a second BYOK peer dialling the
+> same tunnel for private access. In practice it duplicated the client's own
+> forwards and still traversed the proxer, so the role, its API
+> (`/config/consumer`, `/hosts/{id}/consumer-key`) and the CLI flags
+> (`--consumer-id`, `--side consumer`, `hosts register-consumer-key`) are
+> gone. Migration `0008_drop_consumer` drops the columns; nothing on disk
+> or in the panel used them any more. `--side` is still accepted (hidden) so
+> units written for v2 keep working, but only `client` is valid.
 
-3. Fetch your config, fill in the key, bring it up:
-
-   ```bash
-   dyatelctl hosts config <host-id> consumer --out /etc/wireguard/dyatel-consumer.conf
-   sed -i "s|{{PRIVATE_KEY}}|$(cat /etc/dyatel-consumer.key)|" /etc/wireguard/dyatel-consumer.conf
-   wg-quick up dyatel-consumer
-   ```
-
-4. Verify the handshake and reach the client's tunnel IP:
-
-   ```bash
-   wg show dyatel-consumer latest-handshakes   # non-zero timestamp = healthy
-   ping -c3 <client-tunnel-ip>
-   ```
-
-Your config's `AllowedIPs` is the client's tunnel address only, so normal
-internet traffic keeps using your own uplink — the tunnel is a private path
-to that one machine.
-
-### 2a. Rootless consumer: `dyatelctl up --side consumer`
-
-On a machine where `wg-quick` needs a root you do not have, `up` runs the
-consumer side in user space — and it is a **mirror image** of the client side:
+For an xray-vless host the operator side is rendered separately:
 
 ```bash
-wg genkey > ~/.config/dyatel-consumer.key && chmod 600 ~/.config/dyatel-consumer.key
-dyatelctl hosts register-consumer-key <host-id> --wg-pubkey "$(wg pubkey < ~/.config/dyatel-consumer.key)"
-dyatelctl up <host-id> --side consumer --key ~/.config/dyatel-consumer.key
+dyatelctl hosts config <host-id> xray --out xray-client.json
 ```
 
-A client *serves* the forwarded ports: the proxer DNATs public traffic into
-the tunnel and the client answers on its tunnel address. A consumer cannot do
-that — nothing DNATs into it, and the only route its config carries is the
-client's address. So `--side consumer` does the opposite: it listens on the
-forwarded ports **on the consumer's own machine** and dials them across the
-tunnel to the client. With the game server on `127.0.0.1:25565` on the
-client's side, `nc localhost 25565` on the consumer's machine reaches it.
-
-The bridge is TCP only; a UDP forward is skipped with a line in the log. Just
-like the client path, it pulls the forward list every `--poll` tick, keeps the
-last known set when the API is unreachable, and needs no firewall edits.
 ---
 
 ## 3. Troubleshooting
@@ -314,7 +279,6 @@ last known set when the API is unreachable, and needs no firewall edits.
 | handshake OK, no echo reply | missing route, or client-side UFW dropped the reply | §1.5; check `ip route get <peer-tunnel-ip>` on the proxer |
 | no handshake at all | wrong endpoint/port, public port not open, or plain WG filtered on the route | `dyatelctl status`, then `ufw status` on the proxer; retry with `--transport amneziawg` (default) |
 | config says `{{PRIVATE_KEY}}` | placeholder never substituted | fill it from your local key file |
-| `412: consumer key not registered` | the consumer has not submitted a BYOK public key | §2 step 2 |
 | TCP works, UDP over IPv4 silent, IPv6 UDP fine | a forwarded datagram arrived with a stale UDP checksum (deferred by the sender, adjusted by DNAT) | fixed in v2.12.0 by the client; upgrade `dyatelctl` |
 | forward created but nothing listens | reconciler has not ticked yet | `dyatelctl reconcile` |
 
@@ -324,14 +288,13 @@ last known set when the API is unreachable, and needs no firewall edits.
 
 ```bash
 dyatelctl me                                  # who am I, which auth
-dyatelctl hosts list                          # my hosts (as client or consumer)
+dyatelctl hosts list                          # my hosts
 dyatelctl hosts config <id> client            # client-side wg-quick config
-dyatelctl hosts config <id> consumer          # consumer-side wg-quick config
+dyatelctl hosts config <id> xray              # operator-side xray JSON (xray-vless only)
 dyatelctl hosts edit <id> --keepalive 15      # mutable knobs only
 dyatelctl tokens create --label laptop        # mint a full PAT (shown once)
 dyatelctl tokens create --label runtime --scope host_read --host my-mc  # read-only token for one host
 dyatelctl tokens list / rm <id>               # audit / revoke
-dyatelctl users list dima                     # invitation directory
 dyatelctl events --limit 20                   # audit trail
 dyatelctl reconcile                           # force a loop pass
 dyatelctl hosts export <id> --out dyatel.conf # one-file Tier 0 (no API)

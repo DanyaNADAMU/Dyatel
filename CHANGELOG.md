@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0] - 2026-11-30
+
+### Removed
+- **The invited `consumer` role.** A host used to name one Authentik user as
+  an optional second peer dialling the same tunnel for private access. The
+  peer still traversed the proxer, duplicated the client's own forwards, and
+  was read-only in practice, so the role is gone end to end: `consumers` no
+  longer exist in the data model (`migration 0008_drop_consumer` drops
+  `consumer_id`, `consumer_wg_public_key`, `consumer_tunnel_ipv4`,
+  `consumer_tunnel_ipv6` and their indexes), in the API
+  (`POST /hosts/{id}/consumer-key`, `GET /hosts/{id}/config/consumer`,
+  `consumer_id` in `POST`/`PATCH /hosts`), in the CLI (`--consumer-id`,
+  `--side consumer`, `hosts register-consumer-key`,
+  `hosts config <id> consumer`), in the panel (invitation picker, consumer
+  config block, consumer peer column on the status page) and in the
+  rendered proxer configs (a host now has exactly one `[Peer]`).
+- `internal/tunnel`: `Runner.BridgeLocal` / `Bridge` and `bridge.go` — the
+  consumer-side local listeners. `DialTCP`/`DialUDP` stay (used by `Verify`
+  and the tests). The UDP-checksum tolerance added in v2.12.0 is unaffected.
+- `internal/auth`: `roleConsumer`; `Identity.RoleOn` now answers `owner` or
+  `admin` only.
+
+### Changed
+- **Breaking:** `dyatelctl up --side` and `hosts export --side` accept only
+  `client` (and the empty default). They stay registered but hidden, so
+  systemd units written for v2 keep working; `consumer` fails loudly instead
+  of silently serving nothing.
+- `GET /api/v1/hosts/{id}/config/xray` replaces
+  `GET /api/v1/hosts/{id}/config/consumer` for `xray-vless` hosts, and is
+  available to the owner or an admin. The renderer is now
+  `RenderXrayClientConfig`.
+- `GET /api/v1/users` is admin-only. The directory existed only to pick an
+  invitation target; there is no invitation any more.
+- `GET /api/v1/hosts` returns the caller's own hosts only.
+
+### Upgrade notes
+- Migration `0008_drop_consumer` is destructive for the four consumer
+  columns. Every row had `consumer_id = owner_id` ("no invitation") or a
+  stale invite with no live peer, and the derived `consumer_*` key material
+  was never used by the client path, so nothing that still works is lost.
+- A deployed proxer re-renders each host interface without the second
+  `[Peer]` block on the first reconcile after the upgrade.
+
 ## [v2.12.1] - 2026-11-30
 
 ### Fixed

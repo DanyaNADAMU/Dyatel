@@ -31,10 +31,9 @@ var hostsExportCmd = &cobra.Command{
 }
 
 func runHostsExport(cmd *cobra.Command, args []string) error {
-	side, err := resolveSide(cmd)
-	if err != nil {
-		return err
-	}
+	// Export is the wireguard client side only: it is the Tier-0 file that
+	// `up --config` consumes, and that path knows no other side.
+	side := sideClient
 	offline, _ := cmd.Flags().GetBool("offline")
 	keyFile, _ := cmd.Flags().GetString("with-key")
 
@@ -140,7 +139,8 @@ func stripExportDirectives(s string) string {
 }
 
 func init() {
-	hostsExportCmd.Flags().String("side", "client", "which side to export: client (serve the forwarded ports) or consumer (dial them)")
+	hostsExportCmd.Flags().String("side", "", "deprecated: only \"client\" is accepted")
+	_ = hostsExportCmd.Flags().MarkHidden("side")
 	hostsExportCmd.Flags().String("out", "", "write the config to FILE (mode 0600) instead of stdout")
 	hostsExportCmd.Flags().String("with-key", "", "substitute the private key from FILE for {{PRIVATE_KEY}} (BYOK, local only)")
 	hostsExportCmd.Flags().Bool("offline", false, "build the file from the local cache, without the daemon")

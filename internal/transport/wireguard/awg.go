@@ -8,7 +8,7 @@ import (
 
 // AWGParams are the AmneziaWG obfuscation settings stored in hosts.params
 // (RFC §3.4a): they live in [Interface] of every config of the host —
-// berg side, proxer and consumer — and must match on all three.
+// berg side and client — and must match on both.
 type AWGParams struct {
 	Jc   int    `json:"jc"`
 	Jmin int    `json:"jmin"`

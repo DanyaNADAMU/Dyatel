@@ -5,8 +5,8 @@ import { useI18n } from "./i18n";
 import type { DNSRecord, Host, Me } from "./types";
 
 // The host list is the whole panel: one card per host with its role badge
-// (client = owner, consumer = invited peer), forwards + DNS table, and the
-// rendered configs. RFC §4: no fan-out, exactly one owner and one consumer.
+// (owner or admin), forwards + DNS table, and the rendered configs. RFC §4:
+// no fan-out, exactly one owner per host.
 export default function Hosts({ me }: { me: Me }) {
   const { t } = useI18n();
   const hosts = useQuery({ queryKey: ["hosts"], queryFn: api.hosts });
@@ -38,21 +38,17 @@ export default function Hosts({ me }: { me: Me }) {
   );
 }
 
-function role(me: Me, h: Host): "client" | "consumer" | "admin" {
-  if (h.owner_id === me.id) return "client";
-  if (h.consumer_id === me.id) return "consumer";
-  return "admin";
+function role(me: Me, h: Host): "owner" | "admin" {
+  return h.owner_id === me.id ? "owner" : "admin";
 }
 
-function Badge({ r }: { r: "client" | "consumer" | "admin" }) {
+function Badge({ r }: { r: "owner" | "admin" }) {
   const { t } = useI18n();
   const cls =
-    r === "client"
+    r === "owner"
       ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-      : r === "consumer"
-        ? "bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200"
-        : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
-  const text = r === "client" ? t.roleClient : r === "consumer" ? t.roleConsumer : t.roleAdmin;
+      : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
+  const text = r === "owner" ? t.roleOwner : t.roleAdmin;
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${cls}`}>{text}</span>;
 }
 
@@ -65,10 +61,11 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const [showClient, setShowClient] = useState(false);
-  const [showConsumer, setShowConsumer] = useState(false);
+  const [showXray, setShowXray] = useState(false);
   const [editing, setEditing] = useState(false);
   const r = role(me, host);
-  const canManage = r !== "consumer";
+  const canManage = r === "owner" || me.is_admin;
+  const isXray = host.transport === "xray-vless";
   const invalidate = () => qc.invalidateQueries({ queryKey: ["hosts"] });
 
   const del = useMutation({
@@ -131,10 +128,6 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
 
       <Forwards hostId={host.id} canCreate={canManage} />
 
-      {(r === "consumer" || r === "admin") && !host.consumer_wg_public_key && (
-        <ConsumerKeyForm host={host} />
-      )}
-
       <div className="flex flex-wrap gap-2 text-sm">
         {canManage && (
           <button
@@ -144,12 +137,12 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
             {showClient ? t.hideClientCfg : t.showClientCfg}
           </button>
         )}
-        {(r === "consumer" || canManage) && (
+        {canManage && isXray && (
           <button
             className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            onClick={() => setShowConsumer((v) => !v)}
+            onClick={() => setShowXray((v) => !v)}
           >
-            {showConsumer ? t.hideConsumerCfg : t.showConsumerCfg}
+            {showXray ? t.hideXrayCfg : t.showXrayCfg}
           </button>
         )}
       </div>
@@ -157,71 +150,28 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
         <ConfigBlock
           cacheKey={["config", "client", host.id]}
           load={() => api.clientConfig(host.id)}
-          label={t.roleClient}
+          label={t.roleOwner}
           hostId={host.id}
           hostName={host.name}
-          side="client"
+          kind="client"
         />
       )}
-      {showConsumer && (
+      {showXray && isXray && (
         <ConfigBlock
-          cacheKey={["config", "consumer", host.id]}
-          load={() => api.consumerConfig(host.id)}
-          label={t.roleConsumer}
+          cacheKey={["config", "xray", host.id]}
+          load={() => api.xrayConfig(host.id)}
+          label={t.xrayClientCfg}
           hostId={host.id}
           hostName={host.name}
-          side="consumer"
+          kind="xray"
         />
       )}
-      {r === "client" && <Onboarding host={host} side="client" />}
-      {r === "consumer" && <Onboarding host={host} side="consumer" />}
+      {r === "owner" && !isXray && <Onboarding host={host} />}
       {(del.isError || setState.isError) && (
         <p className="text-xs text-red-600">{String((del.error ?? setState.error)?.message)}</p>
       )}
       {editing && <EditHost host={host} onClose={() => setEditing(false)} />}
     </div>
-  );
-}
-
-function ConsumerKeyForm({ host }: { host: Host }) {
-  const { t } = useI18n();
-  const qc = useQueryClient();
-  const [pub, setPub] = useState("");
-  const reg = useMutation({
-    mutationFn: () => api.setConsumerKey(host.id, pub.trim()),
-    onSuccess: () => {
-      setPub("");
-      return qc.invalidateQueries({ queryKey: ["hosts"] });
-    },
-  });
-
-  return (
-    <form
-      className="rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/50 dark:bg-sky-950/20 p-3 space-y-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (pub.trim().length === 44) reg.mutate();
-      }}
-    >
-      <p className="text-xs font-medium">{t.clientKeyTitle}</p>
-      <p className="text-xs opacity-70">{t.clientKeyHint}</p>
-      <div className="flex flex-wrap gap-2">
-        <input
-          className="flex-1 min-w-56 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5 text-xs font-mono"
-          placeholder={t.pubKeyPlaceholder}
-          value={pub}
-          onChange={(e) => setPub(e.target.value)}
-        />
-        <button
-          type="submit"
-          className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-          disabled={reg.isPending || pub.trim().length !== 44}
-        >
-          {t.registerKeyBtn}
-        </button>
-      </div>
-      {reg.isError && <p className="text-xs text-red-600">{String(reg.error.message)}</p>}
-    </form>
   );
 }
 
@@ -231,14 +181,14 @@ function ConfigBlock({
   label,
   hostId,
   hostName,
-  side,
+  kind,
 }: {
   cacheKey: string[];
   load: () => Promise<string>;
   label: string;
   hostId: string;
   hostName: string;
-  side: "client" | "consumer";
+  kind: "client" | "xray";
 }) {
   const { t } = useI18n();
   const q = useQuery({ queryKey: cacheKey, queryFn: load, staleTime: 0 });
@@ -252,7 +202,7 @@ function ConfigBlock({
     const url = URL.createObjectURL(new Blob([body], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${hostName}-${side}.conf`;
+    a.download = `${hostName}-${kind}.conf`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -621,19 +571,11 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
   const [name, setName] = useState("");
   const [pub, setPub] = useState("");
   const [transport, setTransport] = useState("amneziawg");
-  const [consumer, setConsumer] = useState("");
-  const [query, setQuery] = useState("");
   const [keepalive, setKeepalive] = useState("");
   const [node, setNode] = useState("");
   const [pref4, setPref4] = useState("");
   const [pref6, setPref6] = useState("");
   const [prefPort, setPrefPort] = useState("");
-
-  // Directory-backed invitation: operators pick a person, never a raw UUID.
-  const users = useQuery({
-    queryKey: ["users", query],
-    queryFn: () => api.users(query),
-  });
 
   const create = useMutation({
     mutationFn: () =>
@@ -641,7 +583,6 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
         name,
         wg_public_key: pub,
         transport,
-        consumer_id: consumer,
         ...(Number(keepalive) > 0 ? { keepalive: Number(keepalive) } : {}),
         ...(isAdmin && node.trim() ? { node: node.trim() } : {}),
         ...(pref4.trim() ? { preferred_ipv4: pref4.trim() } : {}),
@@ -685,34 +626,6 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
           <option value="amneziawg">amneziawg</option>
           <option value="wireguard">wireguard</option>
         </select>
-
-        <div className="space-y-1">
-          <p className="text-xs opacity-70">{t.consumerOptional}</p>
-          <input
-            className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
-            placeholder={t.searchUsers}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="max-h-40 overflow-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
-            {users.isPending && <p className="p-2 text-xs opacity-60">…</p>}
-            {users.data?.length === 0 && <p className="p-2 text-xs opacity-60">{t.noUsers}</p>}
-            {users.data?.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
-                  consumer === u.id ? "font-medium bg-zinc-100 dark:bg-zinc-800" : ""
-                }`}
-                onClick={() => setConsumer(u.id)}
-              >
-                {u.display_name}
-                {u.is_admin && <span className="ml-2 text-xs opacity-50">{t.admin}</span>}
-                {consumer === u.id && <span className="ml-2 text-xs">✓ {t.invited}</span>}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <details className="text-xs">
           <summary className="cursor-pointer select-none opacity-70 hover:opacity-100">
@@ -782,14 +695,6 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
   const qc = useQueryClient();
   const [endpoint, setEndpoint] = useState(host.endpoint ?? "");
   const [keepalive, setKeepalive] = useState(String(host.keepalive));
-  const invited = host.consumer_id !== host.owner_id;
-  const [consumer, setConsumer] = useState(invited ? host.consumer_id : "");
-  const [query, setQuery] = useState("");
-
-  const users = useQuery({
-    queryKey: ["users", query],
-    queryFn: () => api.users(query),
-  });
 
   const save = useMutation({
     mutationFn: () =>
@@ -797,9 +702,6 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
         ...(endpoint !== (host.endpoint ?? "") ? { endpoint } : {}),
         ...(Number(keepalive) > 0 && Number(keepalive) !== host.keepalive
           ? { keepalive: Number(keepalive) }
-          : {}),
-        ...(consumer !== (invited ? host.consumer_id : "")
-          ? { consumer_id: consumer }
           : {}),
       }),
     onSuccess: () => {
@@ -832,45 +734,6 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
           value={keepalive}
           onChange={(e) => setKeepalive(e.target.value)}
         />
-        <div className="space-y-1">
-          <p className="text-xs opacity-70">{t.consumerOptional}</p>
-          <input
-            className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
-            placeholder={t.searchUsers}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="max-h-36 overflow-auto rounded-lg border border-zinc-200 dark:border-zinc-800">
-            {/* First row is the "no invitation" choice, so a host can go back
-                to single-owner without deleting and recreating it. */}
-            <button
-              type="button"
-              className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
-                consumer === "" ? "font-medium bg-zinc-100 dark:bg-zinc-800" : ""
-              }`}
-              onClick={() => setConsumer("")}
-            >
-              {t.noConsumer}
-              {consumer === "" && <span className="ml-2 text-xs">✓</span>}
-            </button>
-            {users.data?.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                className={`block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
-                  consumer === u.id ? "font-medium bg-zinc-100 dark:bg-zinc-800" : ""
-                }`}
-                onClick={() => setConsumer(u.id)}
-              >
-                {u.display_name}
-                {consumer === u.id && <span className="ml-2 text-xs">✓ {t.invited}</span>}
-              </button>
-            ))}
-          </div>
-          {consumer !== (invited ? host.consumer_id : "") && (
-            <p className="text-xs text-amber-600">{t.consumerChangeWarn}</p>
-          )}
-        </div>
         {save.isError && <p className="text-xs text-red-600">{String(save.error.message)}</p>}
         <div className="flex justify-end gap-2 text-sm">
           <button
@@ -892,8 +755,9 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
   );
 }
 
-// Onboarding: spell out the exact transport commands (wg / awg) for either side.
-function Onboarding({ host, side }: { host: Host; side: "client" | "consumer" }) {
+// Onboarding: spell out the exact transport commands (wg / awg) for the client
+// behind NAT.
+function Onboarding({ host }: { host: Host }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (text: string, tag: string) => {
@@ -904,59 +768,50 @@ function Onboarding({ host, side }: { host: Host; side: "client" | "consumer" })
   const tool = host.transport === "amneziawg" ? "awg" : "wg";
   const quick = host.transport === "amneziawg" ? "awg-quick" : "wg-quick";
   const cfgDir = host.transport === "amneziawg" ? "/etc/amnezia/amneziawg" : "/etc/wireguard";
-  const keyFile = side === "client" ? "/etc/dyatel-client.key" : "/etc/dyatel-consumer.key";
-  const confName = side === "client" ? host.name : `${host.name}-consumer`;
+  const keyFile = "/etc/dyatel-client.key";
+  const confName = host.name;
   // Two paths: classic root-only wg-quick, and the rootless `up` that needs
   // no privileges at all — the latter is what most machines behind NAT need.
-  const rootlessKey = side === "client" ? "~/.config/dyatel.key" : "~/.config/dyatel-consumer.key";
+  const rootlessKey = "~/.config/dyatel.key";
   const rootless = [
     `# rootless: no root, no wg-quick, no firewall changes`,
     `${tool} genkey > ${rootlessKey} && chmod 600 ${rootlessKey}`,
     `${tool} pubkey < ${rootlessKey}   # register this public key`,
-    ...(side === "consumer"
-      ? [`dyatelctl --api https://${location.host} hosts register-consumer-key ${host.id} --wg-pubkey "$(${tool} pubkey < ${rootlessKey})"`]
-      : []),
     `dyatelctl --api https://${location.host} up ${host.id} --key ${rootlessKey}`,
   ].join("\n");
   const lines = [
     `# 1. generate your keypair locally (private key never leaves this machine)`,
     `${tool} genkey | tee ${keyFile} | ${tool} pubkey`,
-    ...(side === "consumer"
-      ? [
-          `# 2. register your public key`,
-          `dyatelctl --api https://${location.host} hosts register-consumer-key ${host.id} --wg-pubkey "$(cat ${keyFile}.pub)"`,
-        ]
-      : []),
-    `# ${side === "consumer" ? "3" : "2"}. fetch the rendered config and fill in the private key`,
-    `dyatelctl --api https://${location.host} hosts config ${host.id} ${side} --out ${cfgDir}/${confName}.conf`,
+    `# 2. fetch the rendered config and fill in the private key`,
+    `dyatelctl --api https://${location.host} hosts config ${host.id} client --out ${cfgDir}/${confName}.conf`,
     `sed -i "s|{{PRIVATE_KEY}}|$(cat ${keyFile})|" ${cfgDir}/${confName}.conf`,
-    `# ${side === "consumer" ? "4" : "3"}. bring the tunnel up`,
+    `# 3. bring the tunnel up`,
     `${quick} up ${confName}`,
-    `# ${side === "consumer" ? "5" : "4"}. allow the proxer replies on your firewall (RFC §6 contract)`,
+    `# 4. allow the proxer replies on your firewall (RFC §6 contract)`,
     `ufw allow in proto udp from <proxer-ip> to any port ${host.listen_port}`,
   ].join("\n");
 
   return (
     <details className="text-sm">
       <summary className="cursor-pointer select-none opacity-70 hover:opacity-100">
-        {side === "client" ? t.bringUpTitle : t.consumerBringUpTitle}
+        {t.bringUpTitle}
       </summary>
       <div className="mt-2 space-y-2">
         <div className="relative">
           <button
             className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
-            onClick={() => copy(lines, `${host.id}-${side}`)}
+            onClick={() => copy(lines, host.id)}
           >
-            {copied === `${host.id}-${side}` ? t.copied : t.copy}
+            {copied === host.id ? t.copied : t.copy}
           </button>
           <pre className="code">{lines}</pre>
         </div>
         <div className="relative">
           <button
             className="absolute right-2 top-2 rounded bg-emerald-700 text-white px-2 py-1 text-xs hover:bg-emerald-600"
-            onClick={() => copy(rootless, `${host.id}-${side}-rootless`)}
+            onClick={() => copy(rootless, `${host.id}-rootless`)}
           >
-            {copied === `${host.id}-${side}-rootless` ? t.copied : t.copy}
+            {copied === `${host.id}-rootless` ? t.copied : t.copy}
           </button>
           <pre className="code">{rootless}</pre>
         </div>

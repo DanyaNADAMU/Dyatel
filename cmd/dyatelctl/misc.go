@@ -130,11 +130,10 @@ var statusCmd = &cobra.Command{
 					hs.Name, dash(hs.Interface), hs.Transport, hs.State,
 					strconv.Itoa(hs.ListenPort),
 					fmtPeer(hs.Endpoints["client"]),
-					fmtPeer(hs.Endpoints["consumer"]),
 					dash(hs.LastError),
 				})
 			}
-			printTable(w, []string{"NAME", "IFACE", "TRANSPORT", "STATE", "PORT", "CLIENT", "CONSUMER", "ERROR"}, rows)
+			printTable(w, []string{"NAME", "IFACE", "TRANSPORT", "STATE", "PORT", "CLIENT", "ERROR"}, rows)
 			return nil
 		})
 	},
