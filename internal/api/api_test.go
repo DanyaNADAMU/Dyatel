@@ -335,7 +335,7 @@ func TestForwardDNSLifecycle(t *testing.T) {
 		t.Fatalf("duplicate dns name: got %d %s, want 409", rec.Code, rec.Body)
 	}
 
-	listRec := do(t, s, "GET", "/api/v1/hosts/"+h.ID.String()+"/dns", "dns-cons@example.test", "", nil)
+	listRec := do(t, s, "GET", "/api/v1/hosts/"+h.ID.String()+"/dns", owner, "", nil)
 	if listRec.Code != 200 {
 		t.Fatalf("list host dns: %d %s", listRec.Code, listRec.Body)
 	}
