@@ -143,8 +143,13 @@ dyatel_core_go_bin: "go"
 # matters when production misbehaves after a deploy. Derived from the checkout
 # the role builds from: the same commit always yields the same string, so this
 # does not break the build's idempotency (a tag is part of the source state).
+#
+# --match keeps the OpenTimestamps anchors out: `ots/<ts>/<sha>` tags point at
+# the same commits, and a bare `describe` picks whichever tag object is newest,
+# which stamped a deployed binary with "ots/20261130T101117Z/a7eef502057d"
+# instead of v3.0.0.
 dyatel_core_build_version: >-
-  {{ lookup('pipe', 'git -C ' ~ (dyatel_core_local_src | quote) ~ ' describe --tags --always --dirty 2>/dev/null || echo dev') }}
+  {{ lookup('pipe', 'git -C ' ~ (dyatel_core_local_src | quote) ~ ' describe --tags --match "v[0-9]*" --always --dirty 2>/dev/null || echo dev') }}
 
 # Xray (RFC §3 xray-vless: TLS masquerade only, no Reality). One aggregate
 # config + one systemd instance per node, named distinctly from any other
