@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"nadamu/dyatel/internal/client"
 )
 
 // fakeProvider serves the discovery document, the device authorization
@@ -170,7 +172,7 @@ func TestIPv4FirstOrdering(t *testing.T) {
 		{IP: net.ParseIP("fd00::1")},
 		{IP: net.ParseIP("10.0.40.21")},
 	}
-	got := ipv4First(addrs)
+	got := client.IPv4First(addrs)
 	want := []string{"81.30.105.65", "10.0.40.21", "2a13:d207:494:21::8002", "fd00::1"}
 	if len(got) != len(want) {
 		t.Fatalf("len = %d", len(got))

@@ -63,7 +63,7 @@ type Config struct {
 	IngressIPv4s []string
 	IngressIPv6s []string
 
-	CoreListenIP       string // berg's wg interface address, e.g. 10.13.36.1
+	CoreListenIP string // berg's wg interface address, e.g. 10.13.36.1
 
 	// Authentik
 	OIDCIntrospectionURL string // userinfo/introspection for admin group sync

@@ -561,8 +561,8 @@ func (r *Reconciler) pruneOrphans(ctx context.Context, seen map[string]bool, see
 			if fam.suffix != "" {
 				base = strings.TrimSuffix(base, fam.suffix)
 			}
-			iface := strings.TrimSuffix(base, "-po")
-			if seen[iface] {
+			base = strings.TrimSuffix(base, "-po")
+			if seen[base] {
 				continue
 			}
 			for { // drop jumps from both nat hooks, then the chain

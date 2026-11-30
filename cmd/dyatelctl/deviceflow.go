@@ -6,67 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"nadamu/dyatel/internal/client"
 )
 
-// deviceHTTP prefers IPv4. On dual-stack hosts an AAAA address can accept the
-// TCP connection while TLS never completes (the service is only bound on
-// IPv4), and Go's Happy Eyeballs only races connects -- once the IPv6 socket
-// connects, the handshake timeout is final. curl users never see this because
-// curl retries the next address; machines running setup should not have to
-// care which address family their provider advertises.
+// deviceHTTP prefers IPv4 for the same reason every other daemon call does:
+// on dual-stack hosts an AAAA address can accept the TCP connection while TLS
+// never completes, and Go's Happy Eyeballs only races connects -- once the
+// IPv6 socket connects, the handshake timeout is final. curl users never see
+// this because curl retries the next address.
 var deviceHTTP = &http.Client{
-	Timeout: 45 * time.Second,
-	Transport: &http.Transport{
-		DialContext:           dialIPv4First,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
-	},
-}
-
-func dialIPv4First(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, err
-	}
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	var lastErr error
-	for _, ip := range ipv4First(addrs) {
-		d := net.Dialer{Timeout: 10 * time.Second}
-		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no addresses for %s", host)
-	}
-	return nil, lastErr
-}
-
-// ipv4First keeps the resolver order inside each family but moves every IPv4
-// address ahead of every IPv6 one.
-func ipv4First(addrs []net.IPAddr) []net.IPAddr {
-	out := make([]net.IPAddr, 0, len(addrs))
-	for _, a := range addrs {
-		if a.IP.To4() != nil {
-			out = append(out, a)
-		}
-	}
-	for _, a := range addrs {
-		if a.IP.To4() == nil {
-			out = append(out, a)
-		}
-	}
-	return out
+	Timeout:   45 * time.Second,
+	Transport: client.Transport,
 }
 
 // Device authorization grant (RFC 8628) for machines without a browser.

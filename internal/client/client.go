@@ -7,10 +7,12 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -49,17 +51,74 @@ type Client struct {
 	password string
 }
 
+// Transport is the shared HTTP transport for every daemon call. It dials
+// IPv4 first: a dual-stack deployment whose AAAA path stalls (the staging
+// panel did exactly that — TCP accepted, TLS never completed) must not turn
+// into a hung CLI, and Go's Happy Eyeballs only races the connect, so a
+// "successful" IPv6 socket with a dead handshake is final.
+var Transport = &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           DialIPv4First,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ResponseHeaderTimeout: 30 * time.Second,
+	IdleConnTimeout:       60 * time.Second,
+	MaxIdleConnsPerHost:   4,
+}
+
 // New builds a client for a daemon base URL (e.g. http://127.0.0.1:8100).
 // token is a dyatel_* personal access token; user/password are the
 // break-glass admin credentials. Prefer token when both are provided.
 func New(base, token, user, password string) *Client {
 	return &Client{
 		base:     strings.TrimRight(base, "/"),
-		hc:       http.DefaultClient,
+		hc:       &http.Client{Transport: Transport},
 		token:    token,
 		user:     user,
 		password: password,
 	}
+}
+
+// DialIPv4First resolves the host and tries every IPv4 address before any
+// IPv6 one, keeping the resolver order inside each family.
+func DialIPv4First(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ip := range IPv4First(addrs) {
+		d := net.Dialer{Timeout: 10 * time.Second}
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no addresses for %s", host)
+	}
+	return nil, lastErr
+}
+
+// IPv4First keeps the resolver order inside each family but moves every IPv4
+// address ahead of every IPv6 one.
+func IPv4First(addrs []net.IPAddr) []net.IPAddr {
+	out := make([]net.IPAddr, 0, len(addrs))
+	for _, a := range addrs {
+		if a.IP.To4() != nil {
+			out = append(out, a)
+		}
+	}
+	for _, a := range addrs {
+		if a.IP.To4() == nil {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // WithTimeout returns a copy that fails a request after d. The startup path
@@ -71,7 +130,7 @@ func (c *Client) WithTimeout(d time.Duration) *Client {
 		return c
 	}
 	cp := *c
-	hc := *http.DefaultClient
+	hc := *c.hc
 	hc.Timeout = d
 	cp.hc = &hc
 	return &cp
