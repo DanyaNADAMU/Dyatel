@@ -2,10 +2,20 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 
 	"nadamu/dyatel/internal/config"
+)
+
+// A pinned value that is valid but occupied is a client conflict, not a server
+// fault: the API answers 409 instead of 500 so an operator sees "that number is
+// taken" rather than "the daemon broke". ErrInvalid covers pins that can never
+// be allocated (outside the network, reserved block, impossible port).
+var (
+	ErrTaken   = errors.New("already taken")
+	ErrInvalid = errors.New("invalid preferred value")
 )
 
 // UsageReader provides current per-node allocations used by Allocator.
@@ -44,10 +54,10 @@ func (a *Allocator) HostPort(ctx context.Context, node, transport string, prefer
 		// may sit outside it (a memorable 6666/7777), as long as it is a real
 		// port and free on this node.
 		if preferred < 1024 || preferred > 65535 {
-			return 0, fmt.Errorf("preferred port %d must be between 1024 and 65535", preferred)
+			return 0, fmt.Errorf("%w: port %d must be between 1024 and 65535", ErrInvalid, preferred)
 		}
 		if used[preferred] {
-			return 0, fmt.Errorf("preferred port %d already taken on node %s", preferred, node)
+			return 0, fmt.Errorf("preferred port %d %w on node %s", preferred, ErrTaken, node)
 		}
 		return preferred, nil
 	}
@@ -102,13 +112,13 @@ func (a *Allocator) TunnelIPsWith(ctx context.Context, node, transport, preferV4
 	validate := func(raw, fam string, cidr *net.IPNet, used map[string]bool) (net.IP, error) {
 		ip := net.ParseIP(raw)
 		if ip == nil || !cidr.Contains(ip) {
-			return nil, fmt.Errorf("preferred %s %q not inside %s", fam, raw, cidr)
+			return nil, fmt.Errorf("%w: %s %q is not inside %s", ErrInvalid, fam, raw, cidr)
 		}
 		if lastOctet(ip) < a.cfg.HostIPMin {
-			return nil, fmt.Errorf("preferred %s %q is inside the reserved gateway block", fam, raw)
+			return nil, fmt.Errorf("%w: %s %q is inside the reserved gateway block", ErrInvalid, fam, raw)
 		}
 		if used[ip.String()] {
-			return nil, fmt.Errorf("preferred %s %q already taken on node %s", fam, raw, node)
+			return nil, fmt.Errorf("preferred %s %q %w on node %s", fam, raw, ErrTaken, node)
 		}
 		return ip, nil
 	}

@@ -482,12 +482,12 @@ func (s *Server) createHost(w http.ResponseWriter, r *http.Request) {
 	// transport port + tunnel IPs (per node, per transport)
 	port, err := s.al.HostPort(r.Context(), targetNode, in.Transport, in.PreferredPort)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		writePoolErr(w, err)
 		return
 	}
 	tv4, tv6, err := s.al.TunnelIPsWith(r.Context(), targetNode, in.Transport, in.PreferredIPv4, in.PreferredIPv6)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		writePoolErr(w, err)
 		return
 	}
 	h := &store.Host{
@@ -590,6 +590,21 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	s.rc.Trigger()
 	_ = s.st.Event(r.Context(), id.User.ID, id.AuthMethod, "host.delete", "host", h.ID.String(), []byte(`{}`))
 	w.WriteHeader(204)
+}
+
+// writePoolErr turns an allocator rejection into the status the client can act
+// on: 409 when the pinned value is valid but occupied, 400 when it can never be
+// allocated, 500 only for a real internal failure. A duplicate `--preferred-port`
+// used to surface as 500, which reads like a broken daemon.
+func writePoolErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, pool.ErrTaken):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, pool.ErrInvalid):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func (s *Server) registerConsumerKey(w http.ResponseWriter, r *http.Request) {
