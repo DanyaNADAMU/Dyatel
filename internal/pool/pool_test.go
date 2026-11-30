@@ -197,3 +197,18 @@ func TestTunnelIPsWith(t *testing.T) {
 		}
 	})
 }
+
+// TestPreferredPortConflictIsAConflict pins the status the API derives from an
+// allocator rejection: a taken pin is a client conflict (409), an impossible
+// pin is a bad request (400). Both used to answer 500.
+func TestPreferredPortConflictIsAConflict(t *testing.T) {
+	cfg := &config.Config{PortPoolWGMin: 20000, PortPoolWGMax: 20010}
+	a := New(cfg, &fakeUsage{ports: map[int]bool{7777: true}})
+
+	if _, err := a.HostPort(context.Background(), "n1", "wireguard", 7777); !errors.Is(err, ErrTaken) {
+		t.Fatalf("taken port error = %v, want ErrTaken", err)
+	}
+	if _, err := a.HostPort(context.Background(), "n1", "wireguard", 80); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("out-of-range port error = %v, want ErrInvalid", err)
+	}
+}
