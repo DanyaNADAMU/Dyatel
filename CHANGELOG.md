@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.12.1] - 2026-11-30
+
+### Fixed
+- `scripts/install-client.sh` usage no longer suggests `-- --api …`. The `--`
+  belongs to `sh -s --` when the script is piped; passed through when the
+  script is run directly, it made `setup` reject the command.
+
 ## [v2.12.0] - 2026-11-30
 
 ### Added
