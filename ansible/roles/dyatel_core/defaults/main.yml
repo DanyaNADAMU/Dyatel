@@ -110,6 +110,14 @@ dyatel_core_dns_sync_sec: 300
 dyatel_core_public_ipv4: "{{ public_ip | default('') }}"
 dyatel_core_public_ipv6: "{{ ipv6_base_ip | default('') }}"
 
+# Addresses the public port forwards are bound to (DNAT -d match). Defaults to
+# the published addresses, which is right for a node whose public address is
+# the address clients dial. A lab node that is also reached on a second address
+# (staging test: public IPv4 does not hairpin inside berg, so checks arrive at
+# 10.0.40.21) must list every such address, or those probes will not match.
+dyatel_core_ingress_ipv4: []
+dyatel_core_ingress_ipv6: []
+
 # Packages (RFC §9 table). amneziawg-tools is NOT in Debian repos; the AWG
 # transport ships as userspace amneziawg-go via the dyatel_node role.
 # wireguard-tools covers both `wg` and the `wg-quick strip` syncconf path used

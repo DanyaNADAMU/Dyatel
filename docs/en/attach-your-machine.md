@@ -69,6 +69,26 @@ forwards, proves the tunnel handshake, and installs
   run that command yourself later; `setup` prints the hint otherwise.
 - No control plane at all: `--config <exported.conf>` and no token.
 - No service (just keys, cache and config): `--no-service`.
+- Fixed transport port: `--port 7777` (`amneziawg`) or `--port 6666`
+  (`wireguard`), or `setup --preferred-port N`. Without it the port comes from
+  the proxer's pool and changes nobody's plan; with it the tunnel always
+  listens on that number.
+
+### Fixed versus dynamic transport ports
+
+A host's transport port is the UDP port the proxer listens on for that host;
+the ports you publish for services are separate and unaffected.
+
+* **Dynamic (default)** — allocated from the pool (`51820–51899` for WireGuard,
+  `51900–51999` for AmneziaWG). Any number of machines can join one proxer.
+* **Fixed (`--port`)** — the number you choose, e.g. `6666` for WireGuard and
+  `7777` for AmneziaWG. A port is unique per proxer, so a pinned port means
+  **one client per transport per proxer**: the second machine on the same
+  proxer must use a dynamic port or another node.
+
+Fixed ports are useful when the network in front of the proxer only lets a few
+well-known UDP ports through, or when a firewall rule must be written once.
+Everything else — forwards, IPv4/IPv6, TCP/UDP — behaves identically.
 
 `setup` narrows whatever signed it in — a bootstrap PAT or the short-lived
 OIDC access token — into a **host_read** token bound to the new host and

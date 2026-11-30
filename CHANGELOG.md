@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v2.12.0] - 2026-11-30
+
+### Added
+- **Fixed transport ports in the entry points**: `dyatelctl setup
+  --preferred-port N` and the installer's `--port N` (works in any argument
+  order, e.g. `--api … --port 7777`). The API, `hosts create
+  --preferred-port` and the panel already accepted a pinned port; only these
+  two paths did not. The panel now names the canonical values (`7777`
+  amneziawg, `6666` wireguard) without forcing them, because a pinned port is
+  unique per proxer and pinning by default would cap a node at one client per
+  transport.
+- `DYATEL_INGRESS_IPV4` / `DYATEL_INGRESS_IPV6` (comma-separated lists,
+  defaulting to `DYATEL_PUBLIC_IPV4` / `_IPV6`) and Ansible
+  `dyatel_core_ingress_ipv4` / `_ipv6`.
+- Docs: fixed vs dynamic transport ports, the one-client-per-transport
+  consequence, and ingress-address semantics (EN/RU).
+
+### Security
+- **Port forwards are bound to the ingress address**: every DNAT rule now
+  carries `-d <addr>`, one rule per ingress address per forward. Previously the
+  chain matched only `-p proto --dport`, so a packet to *any* local address of
+  the proxer — another service's `::port` address on `lo`, or an address
+  reached through a tunnel interface — was rewritten into the client, and two
+  hosts could answer each other's ports. The chain comparison now keys on
+  address+proto+port and normalises iptables' `/32`/`/128` spelling, so the
+  steady state still writes nothing.
+- A node that configures no ingress address keeps the destination-agnostic rule
+  shape (explicitly not "publish nothing"), so an existing deployment that
+  upgrades without new variables does not lose its forwards.
+
+### Changed
+- `dyatelctl setup --preferred-port` refuses to combine with `--host`: an
+  existing host keeps the port it was created with.
+
 ## [v2.11.0] - 2026-11-29
 
 ### Added

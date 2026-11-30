@@ -224,6 +224,14 @@ from a core-managed pool (like tunnel IPs):
 | `amneziawg` | 51900–51999/udp | `awg syncconf` | phase 1b; same schema, AWG obfuscation fields in `hosts.params jsonb` |
 | `xray-vless` | 5200–5299/tcp | xray API/grpc | phase 2; host row carries UUID+TLS params; forward = routing rule |
 
+A port may be **pinned** out of the pool by the operator: `preferred_port`
+(`POST /hosts`, `dyatelctl setup --preferred-port`, installer `--port`) wins
+when it is a real port (1024–65535) and free on that node. Canonical pinned
+values are `6666/udp` for WireGuard and `7777/udp` for AmneziaWG. Because a
+port is unique per node, a pinned port means one client per transport per
+proxer; the pool stays the default so a node with several clients keeps
+working.
+
 Tunnel addressing is per transport: each transport may live in its own
 network pair (`DYATEL_TUNNEL_V4_WG/_V6_WG`, `_V4_AWG/_V6_AWG`), so a peer can
 hold symmetric addresses on both transports without AllowedIPs or reply
@@ -671,6 +679,14 @@ every 30s (and on POST /reconcile):
   DNAT/MASQUERADE pair against the host's inner v6 address, so a v6 player
   reaches the same service. NAT stays inside its own family — v6→v4 would be
   NAT64, not DNAT, and no tunnel can translate families by itself.
+- **Ingress binding (v2.12.0)**: every DNAT rule carries `-d <addr>`, one rule
+  per ingress address per forward, taken from `DYATEL_INGRESS_IPV4` /
+  `DYATEL_INGRESS_IPV6` (default: `DYATEL_PUBLIC_IPV4` / `_IPV6`). Before this
+  the chain matched only `-p proto --dport`, so a packet to *any* local address
+  of the proxer — another service's `::port` address on `lo`, or an address
+  reached through a tunnel interface — was rewritten into the client. A node
+  that configures no ingress address keeps the destination-agnostic rule shape
+  rather than publishing nothing.
 - **Degraded mode**: when the database is unreachable the loop does not go
   dark — it re-asserts the rendered configs already on disk (bring-up only,
   never removal or reconfiguration, since that authority needs live desired

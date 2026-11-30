@@ -734,12 +734,14 @@ func (r *Reconciler) applyForwards(ctx context.Context, ifname string, h store.H
 	// POSTROUTING the conntrack original direction still carries the public IP
 	// (DNAT ran in PREROUTING), so --ctorigdst never matches, and --ctstatus
 	// DNAT is rejected by iptables-nft 1.8.9 ("Bad ctstatus").
-	natWanted := make([]natRule, 0, len(fwds))
+	natWanted := make([]natRule, 0, len(fwds)*2)
 	for _, f := range fwds {
-		natWanted = append(natWanted, natRule{
-			proto: f.Proto, dport: fmt.Sprint(f.PublicPort),
-			dest: fmt.Sprintf("%s:%d", tv, f.TargetPort),
-		})
+		for _, addr := range ingressAddrs(r.cfg.IngressIPv4()) {
+			natWanted = append(natWanted, natRule{
+				addr: addr, proto: f.Proto, dport: fmt.Sprint(f.PublicPort),
+				dest: fmt.Sprintf("%s:%d", tv, f.TargetPort),
+			})
+		}
 	}
 	r.syncNATChain(ctx, "iptables", ifname, natChain, poChain, tv+"/32", natWanted)
 	r.syncNATJumps(ctx, "iptables", natChain, poChain)
@@ -749,12 +751,14 @@ func (r *Reconciler) applyForwards(ctx context.Context, ifname string, h store.H
 	// v6 address. Both families ride the same dual-stack tunnel; NAT stays
 	// inside its own family (v6 DNAT + v6 MASQUERADE), no NAT64 involved.
 	if tv6 := strings.TrimSuffix(h.TunnelIPv6, "/128"); tv6 != "" {
-		natWanted6 := make([]natRule, 0, len(fwds))
+		natWanted6 := make([]natRule, 0, len(fwds)*2)
 		for _, f := range fwds {
-			natWanted6 = append(natWanted6, natRule{
-				proto: f.Proto, dport: fmt.Sprint(f.PublicPort),
-				dest: fmt.Sprintf("[%s]:%d", tv6, f.TargetPort),
-			})
+			for _, addr := range ingressAddrs(r.cfg.IngressIPv6()) {
+				natWanted6 = append(natWanted6, natRule{
+					addr: addr, proto: f.Proto, dport: fmt.Sprint(f.PublicPort),
+					dest: fmt.Sprintf("[%s]:%d", tv6, f.TargetPort),
+				})
+			}
 		}
 		r.syncNATChain(ctx, "ip6tables", ifname, natChain+"6", poChain+"6", tv6+"/128", natWanted6)
 		r.syncNATJumps(ctx, "ip6tables", natChain+"6", poChain+"6")
@@ -763,11 +767,45 @@ func (r *Reconciler) applyForwards(ctx context.Context, ifname string, h store.H
 
 // natRule is one DNAT entry reduced to the fields that decide where a packet
 // goes. Comparing these instead of raw iptables text keeps the equality check
-// independent of how iptables-nft spells its options.
+// independent of how iptables-nft spells its options. addr is the ingress
+// address the rule is bound to; an empty addr means "any destination", the
+// legacy behaviour of deployments that configure no ingress address.
 type natRule struct {
+	addr  string
 	proto string
 	dport string
 	dest  string
+}
+
+// ingressAddrs normalises a configured ingress list for rule emission. An
+// empty list yields one entry with an empty addr, which keeps the DNAT rule
+// destination-agnostic exactly as it was before ingress binding existed.
+func ingressAddrs(list []string) []string {
+	if len(list) == 0 {
+		return []string{""}
+	}
+	return list
+}
+
+// normAddr compares addresses the way iptables prints them back: `-d 1.2.3.4`
+// is stored and listed as `1.2.3.4/32`, and v6 as `<addr>/128`, so the suffix
+// and any spelling difference must not be read as a chain mismatch.
+func normAddr(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	host := s
+	for _, suffix := range []string{"/32", "/128"} {
+		if strings.HasSuffix(host, suffix) {
+			host = strings.TrimSuffix(host, suffix)
+			break
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return s
 }
 
 // syncNATChain converges the DNAT chain and its source-NAT companion.
@@ -791,9 +829,13 @@ func (r *Reconciler) syncNATChain(ctx context.Context, bin, ifname, natChain, po
 	_, _ = r.cmd(ctx, bin, "-t", "nat", "-N", natChain)
 	_, _ = r.cmd(ctx, bin, "-t", "nat", "-F", natChain)
 	for _, rule := range natWanted {
-		_, _ = r.cmd(ctx, bin, "-t", "nat", "-A", natChain,
-			"-p", rule.proto, "--dport", rule.dport,
+		args := []string{"-t", "nat", "-A", natChain}
+		if rule.addr != "" {
+			args = append(args, "-d", rule.addr)
+		}
+		args = append(args, "-p", rule.proto, "--dport", rule.dport,
 			"-j", "DNAT", "--to-destination", rule.dest)
+		_, _ = r.cmd(ctx, bin, args...)
 	}
 }
 
@@ -833,9 +875,11 @@ func (r *Reconciler) dnatMatches(ctx context.Context, bin, chain string, want []
 			continue
 		}
 		fields := strings.Fields(line)
-		var proto, dport, dest string
+		var addr, proto, dport, dest string
 		for i := 0; i+1 < len(fields); i++ {
 			switch fields[i] {
+			case "-d":
+				addr = normAddr(fields[i+1])
 			case "-p":
 				proto = fields[i+1]
 			case "--dport":
@@ -847,17 +891,23 @@ func (r *Reconciler) dnatMatches(ctx context.Context, bin, chain string, want []
 		if proto == "" || dport == "" || dest == "" {
 			return false
 		}
-		got[proto+"/"+dport] = dest
+		got[natKey(addr, proto, dport)] = dest
 	}
 	if len(got) != len(want) {
 		return false
 	}
 	for _, w := range want {
-		if got[w.proto+"/"+w.dport] != w.dest {
+		if got[natKey(normAddr(w.addr), w.proto, w.dport)] != w.dest {
 			return false
 		}
 	}
 	return true
+}
+
+// natKey identifies one DNAT rule by ingress address, protocol and port: with
+// ingress binding two rules share protocol and port and differ only by address.
+func natKey(addr, proto, dport string) string {
+	return addr + "|" + proto + "/" + dport
 }
 
 // syncNATJumps guarantees exactly one jump from the built-in hook into each
