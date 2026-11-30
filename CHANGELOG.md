@@ -41,6 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dyatelctl setup --preferred-port` refuses to combine with `--host`: an
   existing host keeps the port it was created with.
 
+### Fixed
+- **UDP forwards over IPv4 through the userspace client**: a forwarded
+  datagram whose UDP checksum had gone stale (checksum deferred by the sending
+  host, then adjusted incrementally by DNAT/MASQUERADE) was dropped by the
+  gVisor netstack while the kernel client forwarded it, so UDP answered nothing
+  over IPv4 only — TCP on both families and UDP over IPv6 were fine. The
+  tunnel device now zeroes a *wrong* IPv4 UDP checksum before injection
+  (RFC 768 "not supplied"); valid checksums and IPv6 are untouched.
+- **The API client dials the daemon IPv4 first**: a dual-stack deployment whose
+  AAAA address accepts TCP and stalls the TLS handshake made `setup` fail with
+  `TLS handshake timeout`, because Go never retries another address after a
+  connect succeeds. The IPv4-first dialer that the device grant already used
+  now backs every daemon call, with explicit handshake/response timeouts.
+
 ## [v2.11.0] - 2026-11-29
 
 ### Added
