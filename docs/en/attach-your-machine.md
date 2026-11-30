@@ -315,6 +315,7 @@ last known set when the API is unreachable, and needs no firewall edits.
 | no handshake at all | wrong endpoint/port, public port not open, or plain WG filtered on the route | `dyatelctl status`, then `ufw status` on the proxer; retry with `--transport amneziawg` (default) |
 | config says `{{PRIVATE_KEY}}` | placeholder never substituted | fill it from your local key file |
 | `412: consumer key not registered` | the consumer has not submitted a BYOK public key | §2 step 2 |
+| TCP works, UDP over IPv4 silent, IPv6 UDP fine | a forwarded datagram arrived with a stale UDP checksum (deferred by the sender, adjusted by DNAT) | fixed in v2.12.0 by the client; upgrade `dyatelctl` |
 | forward created but nothing listens | reconciler has not ticked yet | `dyatelctl reconcile` |
 
 ---
