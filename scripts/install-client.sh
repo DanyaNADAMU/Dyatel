@@ -46,8 +46,10 @@ Dyatel client installer (Linux amd64/arm64, no root)
   --port N           pin the tunnel transport port (6666 wg / 7777 awg)
 Without --token, setup prints a code and waits for approval in Authentik.
 Anything else is passed to `dyatelctl setup`, for example:
-  -- --api https://dyatel.example.com
-  -- --api https://dyatel.example.com --token dyatel_...   (non-interactive)
+  --api https://dyatel.example.com
+  --api https://dyatel.example.com --token dyatel_...   (non-interactive)
+When the script is piped into sh, the `--` in `sh -s -- --api …` belongs to
+the shell, not to this script: it must not be repeated here.
 USAGE
     exit 0
 }
