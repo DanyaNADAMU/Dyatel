@@ -20,9 +20,9 @@ import (
 // reboot with a dead server does not sit waiting.
 const apiPollTimeout = 10 * time.Second
 
-// up runs the tunnel on the machine that has to be reached (the client side
-// behind NAT, or an invited consumer). Everything happens in user space: no
-// root, no /dev/net/tun, no wg-quick and no firewall edits on this host.
+// up runs the tunnel on the machine that has to be reached (the client behind
+// NAT). Everything happens in user space: no root, no /dev/net/tun, no
+// wg-quick and no firewall edits on this host.
 var upCmd = &cobra.Command{
 	Use:   "up HOSTID",
 	Short: "Run the tunnel in user space (no root, no wg-quick)",
@@ -30,10 +30,7 @@ var upCmd = &cobra.Command{
 		"an embedded userspace device owns its own TCP/IP stack, so the host needs\n" +
 		"no root, no TUN device and no firewall changes. Forwards published on the\n" +
 		"host are bridged from the tunnel address to a local service.\n\n" +
-		"--side says which end of the host you are. A client (the default) serves\n" +
-		"the forwarded ports from 127.0.0.1 (--target-host); a consumer publishes\n" +
-		"the same ports on its own machine and dials them across the tunnel to\n" +
-		"the client, which is the only address its config routes.\n\n" +
+		"The forwarded ports are served from 127.0.0.1 (--target-host).\n\n" +
 		"Managed mode pulls the rendered config and the forwards, caches both on\n" +
 		"disk and re-syncs them on a timer. The control plane is a convenience:\n" +
 		"when it is unreachable, `up` starts from the cache, keeps forwarding and\n" +
@@ -79,7 +76,6 @@ func runUp(cmd *cobra.Command, args []string) error {
 		apiURL   string
 		api      *client.Client
 		want     []tunnel.Forward
-		bridgeTo string
 	)
 	var err error
 
@@ -158,11 +154,6 @@ func runUp(cmd *cobra.Command, args []string) error {
 		if err := cfg.OverrideEndpoint(endpoint); err != nil {
 			return err
 		}
-		if side == sideConsumer {
-			if bridgeTo, err = consumerPeer(cfg); err != nil {
-				return err
-			}
-		}
 
 		if !degraded {
 			// Prime the cache on every healthy start: the next boot may meet
@@ -203,21 +194,6 @@ func runUp(cmd *cobra.Command, args []string) error {
 	ctx := sigCtx
 
 	applyForwards := func(current []tunnel.Forward) {
-		if bridgeTo != "" {
-			// Consumer: publish the forwarded ports locally and dial them
-			// across the tunnel instead of serving them from this machine.
-			for _, f := range current {
-				if f.Proto != "tcp" {
-					logf("skipping %s: consumer bridge is TCP only", f)
-					continue
-				}
-				if err := runner.BridgeLocal(ctx, f.TargetPort, bridgeTo); err != nil {
-					logf("bridge %s: %v", f, err)
-				}
-			}
-			logf("bridged %v -> %s", runner.Bridges(), bridgeTo)
-			return
-		}
 		if err := runner.SyncForwards(ctx, current); err != nil {
 			logf("forward error: %v", err)
 		}
@@ -244,41 +220,31 @@ func runUp(cmd *cobra.Command, args []string) error {
 			} else if perr := next.OverrideEndpoint(endpoint); perr != nil {
 				logf("refusing rendered config: %s", compactErr(perr))
 			} else {
-				nextBridge := bridgeTo
-				if side == sideConsumer {
-					nextBridge, perr = consumerPeer(next)
-				}
-				if perr != nil {
-					logf("refusing rendered config: %s", compactErr(perr))
-				} else {
-					switch aerr := runner.ApplyConfig(next); {
-					case aerr == nil:
-						cfg = next
-						bridgeTo = nextBridge
-						cachedHash = h
-						if err := saveConfigCache(hostID, raw); err != nil {
-							logf("cache config: %v", err)
-						}
-						logf("config applied in place (endpoint %s)", next.Endpoint)
-					case errors.Is(aerr, tunnel.ErrNeedsRestart):
-						nr, serr := tunnel.Start(next, targetHost, logf)
-						if serr != nil {
-							logf("address change failed, keeping current tunnel: %s", compactErr(serr))
-							break
-						}
-						old := runner
-						runner = nr
-						cfg = next
-						bridgeTo = nextBridge
-						cachedHash = h
-						old.Close()
-						if err := saveConfigCache(hostID, raw); err != nil {
-							logf("cache config: %v", err)
-						}
-						logf("tunnel restarted for address %s", strings.Join(next.Addresses, ", "))
-					default:
-						logf("config apply failed (keeping current tunnel): %s", compactErr(aerr))
+				switch aerr := runner.ApplyConfig(next); {
+				case aerr == nil:
+					cfg = next
+					cachedHash = h
+					if err := saveConfigCache(hostID, raw); err != nil {
+						logf("cache config: %v", err)
 					}
+					logf("config applied in place (endpoint %s)", next.Endpoint)
+				case errors.Is(aerr, tunnel.ErrNeedsRestart):
+					nr, serr := tunnel.Start(next, targetHost, logf)
+					if serr != nil {
+						logf("address change failed, keeping current tunnel: %s", compactErr(serr))
+						break
+					}
+					old := runner
+					runner = nr
+					cfg = next
+					cachedHash = h
+					old.Close()
+					if err := saveConfigCache(hostID, raw); err != nil {
+						logf("cache config: %v", err)
+					}
+					logf("tunnel restarted for address %s", strings.Join(next.Addresses, ", "))
+				default:
+					logf("config apply failed (keeping current tunnel): %s", compactErr(aerr))
 				}
 			}
 		}
@@ -372,18 +338,17 @@ func init() {
 	upCmd.Flags().Duration("poll", 15*time.Second, "how often the config and forwards are re-synced from the daemon")
 	upCmd.Flags().Duration("startup-timeout", 3*time.Second, "how long the first API probe may take before falling back to the local cache")
 	upCmd.Flags().String("endpoint", "", "override the proxer address rendered in the config (host:port)")
-	upCmd.Flags().String("side", "client", "which side of the host this machine is: client (serve the forwarded ports) or consumer (dial them)")
+	// Hidden compatibility flag: old units pass --side client. The second
+	// side of a host (the invited consumer) is gone, so only "client" is
+	// accepted; the flag stays so `systemctl` units written for v2 still run.
+	upCmd.Flags().String("side", "", "deprecated: only \"client\" is accepted")
+	_ = upCmd.Flags().MarkHidden("side")
 	rootCmd.AddCommand(upCmd)
 }
 
-// The two sides of a host are both served by `dyatelctl up`, but they are
-// mirror images: a client receives DNATed traffic on its tunnel address, a
-// consumer has to dial the client's address. Guessing wrong serves nothing, so
-// the side is explicit.
-const (
-	sideClient   = "client"
-	sideConsumer = "consumer"
-)
+// A host has exactly one side: the client behind NAT. The flag survives for
+// units written for v2, where an invited consumer passed --side consumer.
+const sideClient = "client"
 
 func resolveSide(cmd *cobra.Command) (string, error) {
 	side, _ := cmd.Flags().GetString("side")
@@ -392,33 +357,8 @@ func resolveSide(cmd *cobra.Command) (string, error) {
 
 func validateSide(side string) (string, error) {
 	switch side {
-	case sideClient, sideConsumer:
-		return side, nil
+	case "", sideClient:
+		return sideClient, nil
 	}
-	return "", fmt.Errorf("--side must be client or consumer")
-}
-
-// consumerPeer is the address a consumer dials: its peer block routes exactly
-// this one address into the tunnel, and it is the client the consumer visits.
-func consumerPeer(cfg *tunnel.Config) (string, error) {
-	var v4, v6 string
-	for _, a := range cfg.AllowedIPs {
-		if strings.Contains(a, ":") {
-			v6 = a
-		} else {
-			v4 = a
-		}
-	}
-	pick := v4
-	if pick == "" {
-		pick = v6
-	}
-	if pick == "" {
-		return "", fmt.Errorf("consumer config has no AllowedIPs: refusing to guess what to dial")
-	}
-	// Strip the prefix length whatever it is: /128 is just as common as /32
-	// here, and net.JoinHostPort must not receive a CIDR.
-	host, _, _ := strings.Cut(pick, "/")
-	pick = host
-	return pick, nil
+	return "", fmt.Errorf("--side accepts only %q: the invited consumer role was removed in v3", sideClient)
 }

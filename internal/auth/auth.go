@@ -22,7 +22,6 @@ import (
 const (
 	SubclaimHeader = "X-Dyatel-Sub"
 	roleOwner      = "owner"
-	roleConsumer   = "consumer"
 	roleAdmin      = "admin"
 )
 
@@ -72,26 +71,21 @@ func (i Identity) CanSeeHost(h store.Host) bool {
 	// admin: scope is a property of the credential, not of the person.
 	if i.IsHostScoped() {
 		return h.ID == *i.HostID && i.User != nil &&
-			(i.IsAdmin || h.OwnerID == i.User.ID || h.ConsumerID == i.User.ID)
+			(i.IsAdmin || h.OwnerID == i.User.ID)
 	}
 	if i.IsAdmin {
 		return true
 	}
-	return h.OwnerID == i.User.ID || h.ConsumerID == i.User.ID
+	return i.User != nil && h.OwnerID == i.User.ID
 }
 
-// RoleOn resolves the caller's relation to a host. Ownership wins: a host
-// whose owner is also its consumer (no invitation, migration 0005) must read
-// as "owner" to its owner, otherwise the panel would offer it the consumer
-// onboarding instead of the management form.
+// RoleOn resolves the caller's relation to a host.
 func (i Identity) RoleOn(h store.Host) string {
 	switch {
 	case i.IsAdmin:
 		return roleAdmin
-	case h.OwnerID == i.User.ID:
+	case i.User != nil && h.OwnerID == i.User.ID:
 		return roleOwner
-	case h.ConsumerID == i.User.ID:
-		return roleConsumer
 	}
 	return ""
 }

@@ -131,20 +131,6 @@ func (r *Reconciler) PrepareHost(ctx context.Context, h *store.Host) error {
 	return nil
 }
 
-// PrepareConsumer registers the consumer BYOK key and allocates their tunnel IPs.
-func (r *Reconciler) PrepareConsumer(ctx context.Context, h *store.Host, pubKey, tv4, tv6 string) error {
-	_, err := r.st.Pool.Exec(ctx,
-		`UPDATE hosts SET consumer_wg_public_key=$2, consumer_tunnel_ipv4=$3,
-		   consumer_tunnel_ipv6=$4, updated_at=now()
-		 WHERE id=$1`, h.ID, pubKey, strings.TrimSuffix(tv4, "/32"), strings.TrimSuffix(tv6, "/128"))
-	if err != nil {
-		return err
-	}
-	h.ConsumerWGPublicKey = &pubKey
-	h.ConsumerTunnelIPv4, h.ConsumerTunnelIPv6 = &tv4, &tv6
-	return nil
-}
-
 // ensureGatewayAddrs converges the interface's addresses to the transport's
 // gateway pair. Addresses that belong to any configured tunnel network but are
 // not the expected gateway are removed (the rebase case); anything outside our
@@ -323,23 +309,12 @@ func (r *Reconciler) pass(ctx context.Context) {
 		// need explicit /32 (v4) and /128 (v6) routes: without them replies
 		// to a dial-in endpoint leave via the default route and die on the
 		// LAN (observed on test: handshake OK both ways, echo replies
-		// routed via enp5s0 -> bridge gateway, consumer sees silence).
+		// routed via enp5s0 -> bridge gateway).
 		_, _ = r.cmd(ctx, "ip", "route", "replace",
 			strings.TrimSuffix(h.TunnelIPv4, "/32")+"/32", "dev", ifname)
 		_, _ = r.cmd(ctx, "ip", "-6", "route", "replace",
 			strings.TrimSuffix(h.TunnelIPv6, "/128")+"/128", "dev", ifname)
-		if h.ConsumerTunnelIPv4 != nil {
-			_, _ = r.cmd(ctx, "ip", "route", "replace",
-				strings.TrimSuffix(*h.ConsumerTunnelIPv4, "/32")+"/32", "dev", ifname)
-		}
-		if h.ConsumerTunnelIPv6 != nil {
-			_, _ = r.cmd(ctx, "ip", "-6", "route", "replace",
-				strings.TrimSuffix(*h.ConsumerTunnelIPv6, "/128")+"/128", "dev", ifname)
-		}
 		st.Endpoints["client"] = Endpoint{PublicKey: h.WGPublicKey}
-		if h.ConsumerWGPublicKey != nil {
-			st.Endpoints["consumer"] = Endpoint{PublicKey: *h.ConsumerWGPublicKey}
-		}
 		// UFW + NAT for forwards
 		fwds, err := r.db.ForwardsByHost(ctx, h.ID)
 		if err == nil {

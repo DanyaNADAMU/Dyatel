@@ -2,7 +2,7 @@
 
 Dyatel is a tunnel/proxy control panel: a Go core daemon reconciling WireGuard /
 AmneziaWG / Xray tunnels from Postgres state, with CLI and web panel as thin
-consumers. Read `docs/RFC-core.md` for the domain contract before touching the
+API clients. Read `docs/RFC-core.md` for the domain contract before touching the
 core, and update the affected sections of `docs/RFC-core.md` in the same PR
 when changing DB schema, `/api/v1`, addressing rules, or reconcile invariants.
 
@@ -11,9 +11,9 @@ when changing DB schema, `/api/v1`, addressing rules, or reconcile invariants.
 - **Global rules apply**: `~/Projects/Agent/AGENTS.md` is the user-global ruleset
   (auth delegation, break-glass admin, core → CLI → GUI order, secrets policy).
   When in doubt, it wins over local convenience.
-- **No user private keys in the core** (BYOK): clients and consumers generate
-  keypairs locally and submit public keys only. The core generates only the PSK
-  and its own proxer-side keypair.
+- **No user private keys in the core** (BYOK): clients generate their keypair
+  locally and submit the public key only. The core generates only the PSK and
+  its own proxer-side keypair.
 - **No local user store**: authentication is Authentik (OIDC) + PATs issued by
   the core on top of it; exactly one break-glass admin (`authentik_sub = null`).
 - **We do not own Postgres**: the core runs against an existing PG instance; it
@@ -26,8 +26,9 @@ when changing DB schema, `/api/v1`, addressing rules, or reconcile invariants.
     records, and forwards public ports into a tunnel.
   - **Client (`клиент`)** — the NAT-behind machine the traffic is proxied *to*;
     it owns the host row and publishes forwards.
-  - **Consumer (`потребитель`)** — the optional invited second user that dials
-    into the same tunnel privately with their own BYOK key.
+  - There is no invited second peer: the pre-v3 **consumer** role was removed
+    in v3.0.0 (migration `0008_drop_consumer`). Anyone outside reaches a host
+    through its published forwards.
   - One physical machine may hold several roles (production `glacier` is both
     Server and Proxer); the core never invents separate subsystems for them.
 - **AmneziaWG is the default transport**, plain WireGuard is first-class

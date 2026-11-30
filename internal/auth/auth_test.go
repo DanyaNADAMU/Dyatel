@@ -98,9 +98,8 @@ func TestVerifyPHC(t *testing.T) {
 
 func TestIdentityVisibilityAndRole(t *testing.T) {
 	ownerID := uuid.New()
-	consumerID := uuid.New()
 	strangerID := uuid.New()
-	host := store.Host{OwnerID: ownerID, ConsumerID: consumerID}
+	host := store.Host{OwnerID: ownerID}
 
 	cases := []struct {
 		name string
@@ -110,7 +109,6 @@ func TestIdentityVisibilityAndRole(t *testing.T) {
 	}{
 		{"admin", Identity{User: &store.User{ID: strangerID}, IsAdmin: true}, true, roleAdmin},
 		{"owner", Identity{User: &store.User{ID: ownerID}}, true, roleOwner},
-		{"consumer", Identity{User: &store.User{ID: consumerID}}, true, roleConsumer},
 		{"stranger", Identity{User: &store.User{ID: strangerID}}, false, ""},
 	}
 	for _, tc := range cases {

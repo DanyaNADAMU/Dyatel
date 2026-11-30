@@ -163,9 +163,6 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if o.side == sideConsumer {
-			return fmt.Errorf("a consumer joins an existing host: pass --host")
-		}
 		if found, ok := findHostByName(hosts, name); ok {
 			if found.WGPublicKey != pub {
 				return fmt.Errorf("host %q already exists with a different key; pass --host or remove it in the panel (local key: %s)", name, keyPathFor(name))
@@ -177,7 +174,7 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 				t = "amneziawg"
 			}
 			h, err = c.CreateHost(client.CreateHostRequest{
-				Name: name, WGPublicKey: pub, Transport: t, ConsumerID: "",
+				Name: name, WGPublicKey: pub, Transport: t,
 				PreferredPort: o.preferredPort,
 			})
 			if err != nil {
@@ -212,7 +209,9 @@ func setupManaged(cmd *cobra.Command, o setupOptions, out io.Writer) error {
 		fmt.Fprintf(out, "key generated: %s\n", keyPath)
 	}
 
-	raw, err := c.Config(h.ID, o.side)
+	// setup installs the wireguard family only; xray-vless is rendered
+	// separately (`dyatelctl hosts config HOST xray`).
+	raw, err := c.Config(h.ID, "client")
 	if err != nil {
 		return fmt.Errorf("fetch config: %w", err)
 	}
@@ -704,7 +703,7 @@ func init() {
 	f.String("api", "", "daemon base URL (env DYATEL_API)")
 	f.String("token", "", "personal access token, dyatel_* (env DYATEL_TOKEN); omit to sign in with a device code")
 	f.String("host", "", "existing host name or id (default: create/reuse one named after this machine)")
-	f.String("side", "client", "which side of the host: client (serve the forwarded ports) or consumer (dial them)")
+	f.String("side", "", "deprecated: only \"client\" is accepted")
 	f.String("transport", "amneziawg", "transport for a newly created host: amneziawg or wireguard")
 	f.String("target-host", "127.0.0.1", "local host the tunnel traffic is delivered to")
 	f.String("endpoint", "", "override the proxer endpoint (host:port) for this machine")

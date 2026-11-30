@@ -35,7 +35,6 @@ Rationale in §12.
 | **Server** (`сервер`) | control plane | PostgreSQL `dyatel` + the web panel (Authentik beside it) |
 | **Proxer** (`проксер`) | public-address gateway | `dyatel-core`: terminates WG/AWG/VLESS, owns UFW/NAT/DNS, forwards public ports into a tunnel |
 | **Client** (`клиент`) | NAT-behind machine the traffic is proxied to | only `wg-quick`/`awg-quick` and its own private key; owns the host row |
-| **Consumer** (`потребитель`) | optional invited second user | its own BYOK peer dialing the same tunnel for private access |
 
 One machine may hold several roles (production `glacier` is Server **and**
 Proxer today). The core keeps a single host entity and never invents separate
@@ -45,9 +44,9 @@ subsystems for the roles.
 
 1. A registered user (Authentik) can register their server as a
    **host** (WireGuard peer behind berg).
-2. A host has exactly one **owner** and exactly one **consumer**
-   (a different user the owner trusts). No fan-out.
-3. The **consumer** chooses which ports of the host to forward through
+2. A host has exactly one **owner**. No fan-out, no second peer: the
+   pre-v3 invited *consumer* role is gone (§4, migration 0008).
+3. The **owner** chooses which ports of the host to forward through
    berg and names them (`mc1.dyatel.example`).
 4. DNS records are plain `A`/`AAAA` entries in the Cloudflare zone
    pointing at berg; the name is cosmetic, the proxy is L4.
@@ -93,8 +92,8 @@ inserts a row.
 
 Admin powers (moderation): list **all** hosts/forwards/users,
 suspend/unsuspend any host, delete any object, read the full event
-log. Admins act on top of §4, they do not replace owner/consumer
-trust — they police it.
+log. Admins act on top of §4, they do not replace ownership — they police
+it.
 
 ### 3.2 tokens (PAT)
 
@@ -136,11 +135,10 @@ sends it empty.
 | id | uuid pk | |
 | name | text not null unique | `[a-z0-9-]{2,32}`, used in DNS labels |
 | owner_id | uuid not null references users | who runs the **client** machine |
-| consumer_id | uuid not null references users | the invited **consumer** peer; `consumer_id = owner_id` means **no invitation** (single-owner host, migration 0005) |
 | wg_public_key | text not null | client peer key — **supplied by the client (BYOK), never core-generated** |
 | wg_preshared_key | text not null | generated at insert (core; shared secret of the pair) |
 | gw_private_key | text not null | proxer-side keypair for this host, core-generated |
-| gw_public_key | text not null | handed to the client and the consumer |
+| gw_public_key | text not null | handed to the client |
 | tunnel_ipv4 | inet not null unique | `10.66.66.x/32` (WG) / `10.77.77.x/32` (AWG), unique per node |
 | tunnel_ipv6 | inet not null unique | `fd66:66::x/128` (WG) / `fd77:77::x/128` (AWG), unique per node |
 | endpoint | text | recorded dial-in `host:port` of the client (dynamic/NAT, may be null) |
@@ -194,8 +192,9 @@ An interface from an older generation is left untouched by `pruneOrphans`
 it. A host whose name still carries the old transport suffix (`tiny-awg`) is
 only a name: the transport it uses is `hosts.transport`, never the string.
 
-Constraint `owner_id = consumer_id` marks a single-owner host (migration
-0005); any other pair is a real invitation.
+Migrations 0005 and 0008: 0005 briefly made `consumer_id` nullable-free by
+backfilling it with the owner ("no invitation"); 0008 drops `consumer_id`
+and the three `consumer_*` columns together with the role they described.
 
 ### 3.4 forwards
 
@@ -251,7 +250,7 @@ Masquerade modes (`params.mode`, copied from the Infra Glacier/Floe pattern;
   WebSocket with `security "none"` and a masquerade `ws_path` inside the
   real vhost URL space; TLS is terminated by the operator's nginx, which
   `proxy_pass`es the ws path to the loopback port (Glacier). `public_port`
-  (default 443) is the vhost TLS port the consumer dials; cert_file/key_file
+  (default 443) is the vhost TLS port the client dials; cert_file/key_file
   are rejected in this mode.
 
 REALITY is rejected at params-parse time everywhere (unusable in RU); WARP
@@ -266,7 +265,6 @@ Each transport is a Go interface in core:
 ```go
 type Transport interface {
     RenderClientConfig(h Host) ([]byte, error)    // client-side conf
-    RenderConsumerConfig(h Host) ([]byte, error)  // consumer-side conf
     ApplyDesired(hosts []Host) error              // proxer-side apply
     Drift(hosts []Host) ([]Diff, error)          // parse live state
 }
@@ -278,8 +276,7 @@ renderer differs, model identical), Xray is a later phase.
 ### 3.4b key custody (BYOK)
 
 **The core never generates or sees a user-side private key.**
-The client (`клиент`) and the consumer (`потребитель`) each generate
-their own keypair locally (`dyatelctl genkeys`, or
+The client (`клиент`) generates its own keypair locally (`dyatelctl genkeys`, or
 `wg genkey` / `awg genkey` / xray `x25519` by hand) and submit
 only public keys. What the core does generate and store:
 - the **PSK** (it is a shared secret of the pair anyway);
@@ -293,25 +290,22 @@ locally generated key. A hand-rolled setup does the same with
 `wg genkey`. The core could not leak a user private key because
 it never had one.
 
-**One key is one peer.** The client and the consumer are two peers on the
-same interface, so their public keys must differ. Registering the client's
-own key as the consumer's produced two `[Peer]` blocks sharing a
-`PublicKey` with different `AllowedIPs`; WireGuard keeps a single peer, and
-the tunnel handshakes while silently dropping every packet. The API refuses
-that with `409`, and `RenderGWConfig` fails instead of writing such a
-config, so a row written before the guard cannot turn into a dead interface.
-A second device belonging to the same person is fine — the key is what has
-to differ, not the identity.
+**One key is one peer.** A host has exactly one `[Peer]` block on the
+proxer-side interface, so the client key must be unique. Two peers sharing a
+`PublicKey` with different `AllowedIPs` made WireGuard keep a single peer,
+and the tunnel handshaked while silently dropping every packet — that is why
+the renderer writes one peer and `RenderGWConfig` refuses to invent a second.
+A second device belonging to the same person is a second host: the key is
+what must differ.
 
-### 3.4c bring-up paths (manual or Ansible, per side)
+### 3.4c bring-up paths (manual or Ansible)
 
-Both user sides (client and consumer) bring up their side either way;
-identical rendered configs, identical transports:
+The client brings its side up either way; identical rendered configs,
+identical transports:
 
 | side | manual | Ansible role (`ansible/roles/…`) |
 |---|---|---|
-| client | `dyatelctl config <id> client` → fill the private key → `wg-quick up` / `awg-quick up` / `xray -c` | `dyatel_client` |
-| consumer | `dyatelctl config <id> consumer` → same commands | `dyatel_consumer` |
+| client | `dyatelctl hosts config <id> client` → fill the private key → `wg-quick up` / `awg-quick up` / `xray -c` | `dyatel_client` |
 
 | transport | package | config artifact | systemd unit |
 |---|---|---|---|
@@ -408,43 +402,32 @@ and, later, the panel activity feed.
 
 ## 4. Ownership and permission matrix
 
-| action | owner | consumer | other | admin |
-|---|---|---|---|---|
-| create/delete/edit host (keys, consumer, endpoint) | ✔ | — | — | ✔ |
-| create/delete forward on the host | ✔ | — | — | ✔ |
-| create/delete DNS record on a forward or the host | ✔ | — | — | ✔ |
-| download host wg config | ✔ | ✔ | — | ✔ |
-| download consumer wg config | ✔ | ✔ | — | ✔ |
-| suspend host | ✔ | — | — | ✔ |
-| list all users / hosts / events | — | — | — | ✔ |
+| action | owner | other | admin |
+|---|---|---|---|
+| create/delete/edit host (keys, endpoint) | ✔ | — | ✔ |
+| create/delete forward on the host | ✔ | — | ✔ |
+| create/delete DNS record on a forward or the host | ✔ | — | ✔ |
+| download host config (`client`, `xray`) | ✔ | — | ✔ |
+| suspend host | ✔ | — | ✔ |
+| list all users / hosts / events | — | — | ✔ |
 
-Rationale: forwards are published **by the client**, not the consumer —
-the person who runs the service decides what of their machine is
-exposed on the public gateway, and the firewall/NAT they own is what
-gets opened. The consumer's role is to dial in and consume the tunnel;
-they get read-only visibility of the forwards, not a publish button.
-Implementation note: this matrix is what the code enforces
-(`createForward`/`deleteForward` require `owner` or admin), and it
-replaces the earlier draft that had the consumer publishing.
-Both sides can fetch the WireGuard configs (they need them to bring up
-either side). Admins are moderators: global visibility + override,
-never needed for the happy path. Nobody else sees anything.
+Rationale: forwards are published **by the owner** — the person who runs
+the service decides what of their machine is exposed on the public gateway,
+and the firewall/NAT they own is what gets opened. Implementation note: this
+matrix is what the code enforces (`createForward`/`deleteForward` require
+`owner` or admin; `listUsers` requires admin). Admins are moderators: global
+visibility + override, never needed for the happy path. Nobody else sees
+anything: a host has no second user relation.
 
-**How roles are acquired** (no self-service consumership):
-- **client** (host owner) — self-service: `POST /hosts` with a WG public key
+**How roles are acquired:**
+- **owner** (host client) — self-service: `POST /hosts` with a WG public key
   (generated locally, §3.4b). You own what you created.
-- **consumer** — invitation only: the client names another Authentik
-  user as consumer at host creation (or later via `PATCH`). The
-  named user becomes consumer of *that host*, nothing more.
-  Inviting nobody is legal: leaving `consumer_id` empty creates a
-  single-owner host where `consumer_id = owner_id` (migration 0005).
-  `PATCH {"consumer_id": ""}` drops an invitation the same way, and
-  `GET /config/consumer` answers `412` until a key is registered.
-  `RoleOn` resolves ownership first, so the owner of a self-consumed
-  host is never treated as its consumer.
 - **admin** — Authentik group or break-glass creds (§3.1).
-- A user can be client of their hosts and consumer of others' at
-  the same time. Roles are per-host relations, not profile flags.
+- The invited **consumer** role (`consumer_id`, `POST /hosts/{id}/consumer-key`,
+  `GET /hosts/{id}/config/consumer`) existed up to v2.x and was removed in
+  v3.0.0: it duplicated the client's own forwards while still traversing the
+  proxer, and nobody but its own owner ever used it. Migration
+  `0008_drop_consumer` drops the columns.
 
 ## 4a. Host provisioning flow (what "allocate port + IPs + config" means)
 
@@ -483,12 +466,12 @@ glacier (195.58.153.219), not berg, and has no AAAA. The vhost
 name gets an explicit DNS record at deploy time, inside the
 AGENTS.md §10 whitelist. Auth via PAT bearer, OIDC bearer
 (panel), or the break-glass admin login (§3.1).
-403 semantics: client/consumer checks as §4.
+403 semantics: owner checks as §4.
 
 ```
 POST   /api/v1/users/me                # idempotent provision on first auth
 GET    /api/v1/users/me
-GET    /api/v1/users?q=                # directory search (invitations)
+GET    /api/v1/users?q=                # directory search (admin only)
 POST   /api/v1/tokens                  # {label, scope?(full|host_read), host_id?} -> token shown ONCE
 GET    /api/v1/tokens                  # list (metadata only, incl. scope/host_id)
 DELETE /api/v1/tokens/{id}             # revoke (not rotate)
@@ -497,12 +480,12 @@ GET    /api/v1/auth/info               # PUBLIC: {issuer, client_id, scopes} for
 
 GET    /api/v1/events?limit=           # own audit trail; admins see all
 
-GET    /api/v1/hosts                   # mine as client + mine as consumer; host_read sees only its bound host
-POST   /api/v1/hosts                   # {name, wg_public_key, consumer, transport (default amneziawg)}
-PATCH  /api/v1/hosts/{id}              # endpoint, keepalive, consumer
+GET    /api/v1/hosts                   # mine; host_read sees only its bound host
+POST   /api/v1/hosts                   # {name, wg_public_key, transport (default amneziawg)}
+PATCH  /api/v1/hosts/{id}              # endpoint, keepalive
 DELETE /api/v1/hosts/{id}
 GET    /api/v1/hosts/{id}/config/client    # rendered wg-quick conf (client side)
-GET    /api/v1/hosts/{id}/config/consumer  # rendered wg-quick conf (consumer peer)
+GET    /api/v1/hosts/{id}/config/xray      # rendered xray JSON (xray-vless only)
 
 GET    /api/v1/hosts/{id}/forwards
 POST   /api/v1/hosts/{id}/forwards      # client only (§4)
@@ -518,7 +501,7 @@ GET    /api/v1/status                   # drift report (last apply, diffs)
 ```
 
 `host_read` allowlist: `GET /me`, `GET /hosts`, `GET /hosts/{id}`,
-`GET /hosts/{id}/config/{client,consumer}`, `GET /hosts/{id}/forwards`, where
+`GET /hosts/{id}/config/{client,xray}`, `GET /hosts/{id}/forwards`, where
 `{id}` is the token's binding. Everything else (mutations, DNS, tokens, users,
 events, status, reconcile, other hosts) is `403`.
 
@@ -570,15 +553,12 @@ endpoint, keepalive, PSK, peer and AWG obfuscation changes are applied with
 `IpcSet` on the live device (`Runner.ApplyConfig`). Only a tunnel **address or
 MTU** change is structural (the netstack owns those at creation), and the
 process restarts the device in place and re-opens its listeners.
-`--side` picks which end of the host the process is, because the two ends are
-mirror images. A **client** serves the published forwards from a local
-service: the proxer DNATs into the tunnel and the client answers on its tunnel
-address. A **consumer** has nothing DNATed into it and its config routes only
-the client, so `--side consumer` instead binds the forwarded ports on the
-consumer's own machine and dials them across the tunnel to the client
-(`tunnel.Runner.BridgeLocal`, TCP only — UDP has no bridge). Consumers pull
-their side via `GET /hosts/{id}/config/consumer`, which needs the registered
-BYOK key (§3.4b).
+The client serves the published forwards from a local service: the proxer
+DNATs into the tunnel and the client answers on its tunnel address. The
+pre-v3 `--side consumer` mirror (binding the forwarded ports locally and
+dialling them across the tunnel, `tunnel.Runner.BridgeLocal`, TCP only) is
+gone with the role; the flag survives hidden and accepts only `client`, so
+units written for v2 keep running.
 
 Rendered `Endpoint` values use the proxer's explicit public IPv4
 (`DYATEL_PUBLIC_IPV4`) and only fall back to `DYATEL_PUBLIC_ENDPOINT`: local
@@ -592,9 +572,9 @@ forwards into **one** file: the tunnels parameters plus
 `# dyatel-forward: <port>/<proto>` comments (wg-quick ignores them). The file
 is self-contained — `dyatelctl up --config dyatel.conf` reads the directives
 directly, so the Tier-0 path needs no flags, no token and no API. `--offline`
-builds it from the local cache, `--with-key` substitutes the local private key
-(BYOK) and `--side consumer` exports the mirror image. Re-exporting strips
-old directives first, so the operation is idempotent.
+builds it from the local cache and `--with-key` substitutes the local private
+key (BYOK). Re-exporting strips old directives first, so the operation is
+idempotent.
 
 ### 4→5 bis. Rendering
 
@@ -649,7 +629,7 @@ every 30s (and on POST /reconcile):
   comment-driven reconciliation, so stale IPs are impossible by
   construction.
 - **Proxer-side UFW contract** (outside core ownership, verified in the
-  awg-smoke staging run): the proxer/consumer host's *own* firewall must
+  awg-smoke staging run): the client's *own* firewall must
   allow the gw transport replies explicitly — `allow in proto udp from
   {gw_public_ip} port {listen_port}` plus the LAN-path variant
   (`from {gw_lan_cidr} port {listen_port}`) when host and gw share a
@@ -777,7 +757,7 @@ local socket), berg itself runs node `berg` (API 127.0.0.1:8100, db over
 incusbr0 to the test VM, scram-sha-256). Port/IP allocators are global
 (wg 51820–51899/udp, awg 51900–51999/udp, xray 5200–5299/tcp; tunnel nets
 `10.66.66.0/24` + `fd66:66::/64` for WG, `10.77.77.0/24` + `fd77:77::/64` for
-AWG; gateway `.1`, then first-fit host/client/consumer addresses).
+AWG; gateway `.1`, then first-fit client addresses).
 `DYATEL_NODE` selects which hosts a node reconciles; `/status` reports
 per-node state. The existing `dyatel` DB on test is reused ("we do not
 own Postgres"). Node roles (v2.3): one **management node** (glacier) runs the panel and owns

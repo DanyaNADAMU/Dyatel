@@ -57,22 +57,14 @@ func TestTransportFromIfnameAndUnitName(t *testing.T) {
 }
 
 func TestParseDump(t *testing.T) {
-	eps := map[string]Endpoint{
-		"client":   {PublicKey: "pk1"},
-		"consumer": {PublicKey: "pk2"},
-	}
+	eps := map[string]Endpoint{"client": {PublicKey: "pk1"}}
 	dump := "gwpriv\tgwpub\t51820\toff\n" +
-		"pk1\tpsk\t1.2.3.4:5555\t10.66.66.2/32,fd66:66::2/128\t1700000000\t120\t340\t25\n" +
-		"pk2\tpsk\t(none)\t10.66.66.3/32,fd66:66::3/128\t0\t0\t0\toff\n"
+		"pk1\tpsk\t1.2.3.4:5555\t10.66.66.2/32,fd66:66::2/128\t1700000000\t120\t340\t25\n"
 	parseDump(dump, eps)
 
 	if eps["client"].Endpoint != "1.2.3.4:5555" || eps["client"].LastHandshake != "1700000000" ||
 		eps["client"].TransferRx != 120 || eps["client"].TransferTx != 340 {
 		t.Fatalf("unexpected client endpoint: %+v", eps["client"])
-	}
-	if eps["consumer"].Endpoint != "(none)" || eps["consumer"].LastHandshake != "0" ||
-		eps["consumer"].TransferRx != 0 || eps["consumer"].TransferTx != 0 {
-		t.Fatalf("unexpected consumer handshake: %+v", eps["consumer"])
 	}
 }
 

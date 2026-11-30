@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"strings"
 
 	"nadamu/dyatel/internal/client"
 
@@ -57,7 +55,6 @@ var hostsCreateCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name, _ := cmd.Flags().GetString("name")
 		transport, _ := cmd.Flags().GetString("transport")
-		consumerID, _ := cmd.Flags().GetString("consumer-id")
 		pubkey, _ := cmd.Flags().GetString("wg-pubkey")
 		keepalive, _ := cmd.Flags().GetInt("keepalive")
 		paramsRaw, _ := cmd.Flags().GetString("params")
@@ -90,7 +87,6 @@ var hostsCreateCmd = &cobra.Command{
 			Name:          name,
 			WGPublicKey:   pubkey,
 			Transport:     transport,
-			ConsumerID:    consumerID,
 			Keepalive:     keepalive,
 			Params:        params,
 			Node:          node,
@@ -172,7 +168,7 @@ var hostsStateCmd = &cobra.Command{
 
 var hostsEditCmd = &cobra.Command{
 	Use:   "edit HOSTID",
-	Short: "Edit endpoint, keepalive or the invited consumer",
+	Short: "Edit endpoint or keepalive",
 	Long: "PATCHes the mutable host knobs. BYOK keys are immutable: rotating a\n" +
 		"key means delete-and-create, since a half-rotated pair has no valid\n" +
 		"state. With no flags the command is a no-op probe.",
@@ -181,7 +177,6 @@ var hostsEditCmd = &cobra.Command{
 		var (
 			endpoint  *string
 			keepalive *int
-			consumer  *string
 		)
 		if cmd.Flags().Changed("endpoint") {
 			v, _ := cmd.Flags().GetString("endpoint")
@@ -191,25 +186,14 @@ var hostsEditCmd = &cobra.Command{
 			v, _ := cmd.Flags().GetInt("keepalive")
 			keepalive = &v
 		}
-		if cmd.Flags().Changed("consumer-id") {
-			v, _ := cmd.Flags().GetString("consumer-id")
-			consumer = &v
-		}
-		if cmd.Flags().Changed("no-consumer") {
-			if on, _ := cmd.Flags().GetBool("no-consumer"); on {
-				// The daemon reads an empty string as "restore self-consumed".
-				empty := ""
-				consumer = &empty
-			}
-		}
-		if endpoint == nil && keepalive == nil && consumer == nil {
-			return fmt.Errorf("nothing to change: pass --endpoint, --keepalive, --consumer-id or --no-consumer")
+		if endpoint == nil && keepalive == nil {
+			return fmt.Errorf("nothing to change: pass --endpoint or --keepalive")
 		}
 		c, err := clientFrom(cmd)
 		if err != nil {
 			return err
 		}
-		h, err := c.PatchHost(args[0], endpoint, keepalive, consumer)
+		h, err := c.PatchHost(args[0], endpoint, keepalive)
 		if err != nil {
 			return err
 		}
@@ -219,56 +203,26 @@ var hostsEditCmd = &cobra.Command{
 				{"name", h.Name},
 				{"endpoint", dash(h.Endpoint)},
 				{"keepalive", fmt.Sprint(h.Keepalive)},
-				{"consumer_id", h.ConsumerID},
 			})
 			return nil
 		})
 	},
 }
 
-var hostsRegisterKeyCmd = &cobra.Command{
-	Use:   "register-consumer-key HOSTID",
-	Short: "Register the consumer's wg public key for a host",
-	Long: "Registers the consumer's 44-char wg public key (BYOK: keys are generated\n" +
-		"locally, only public halves travel). Reads the key from --wg-pubkey or\n" +
-		"from stdin when the flag is omitted.",
-	Args: cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		key, _ := cmd.Flags().GetString("wg-pubkey")
-		if key == "" {
-			// Stdin input keeps keys out of shell history.
-			b, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				return fmt.Errorf("read key from stdin: %w", err)
-			}
-			key = strings.TrimSpace(string(b))
-		}
-		if len(key) != 44 {
-			return fmt.Errorf("bad key (want 44-char wg public key, got %d chars)", len(key))
-		}
-		c, err := clientFrom(cmd)
-		if err != nil {
-			return err
-		}
-		// 204 on success.
-		_, err = c.Do(http.MethodPost, "/hosts/"+args[0]+"/consumer-key",
-			map[string]string{"wg_public_key": key})
-		return err
-	},
-}
-
 var hostsConfigCmd = &cobra.Command{
-	Use:   "config HOSTID client|consumer",
-	Short: "Print a generated wireguard config",
-	Long: "Prints the rendered config for a host: 'client' is the client-side config\n" +
-		"(the NAT-behind machine the proxer forwards to), 'consumer' is the\n" +
-		"invited consumer's config (it contains private key material and should\n" +
-		"be saved to a file with --out).",
-	Args: cobra.ExactArgs(2),
+	Use:   "config HOSTID [client|xray]",
+	Short: "Print a generated config",
+	Long: "Prints the rendered config for a host: 'client' (default) is the\n" +
+		"NAT-behind machine the proxer forwards to; 'xray' is the operator-side\n" +
+		"xray-vless config and only exists for that transport.",
+	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		kind := args[1]
-		if kind != "client" && kind != "consumer" {
-			return fmt.Errorf("bad config kind %q: want client or consumer", kind)
+		kind := "client"
+		if len(args) == 2 {
+			kind = args[1]
+		}
+		if kind != "client" && kind != "xray" {
+			return fmt.Errorf("bad config kind %q: want client or xray", kind)
 		}
 		c, err := clientFrom(cmd)
 		if err != nil {
@@ -286,8 +240,7 @@ var hostsConfigCmd = &cobra.Command{
 	},
 }
 
-// hostKV renders the full host detail view; nil pointer fields (consumer
-// side before registration) show as '-'.
+// hostKV renders the full host detail view; nil pointer fields show as '-'.
 func hostKV(w io.Writer, h *client.Host) {
 	params, _ := h.DecodedParams()
 	printKV(w, []kv{
@@ -301,12 +254,8 @@ func hostKV(w io.Writer, h *client.Host) {
 		{"tunnel_ipv6", dash(h.TunnelIPv6)},
 		{"endpoint", dash(h.Endpoint)},
 		{"owner_id", h.OwnerID},
-		{"consumer_id", h.ConsumerID},
 		{"wg_public_key", h.WGPublicKey},
 		{"gw_public_key", h.GWPublicKey},
-		{"consumer_wg_public_key", dash(h.ConsumerWGPublicKey)},
-		{"consumer_tunnel_ipv4", dash(h.ConsumerTunnelIPv4)},
-		{"consumer_tunnel_ipv6", dash(h.ConsumerTunnelIPv6)},
 		{"params", string(params)},
 	})
 }
@@ -315,7 +264,6 @@ func init() {
 	hostsCreateCmd.Flags().String("name", "", "host name (a-z0-9-)")
 	_ = hostsCreateCmd.MarkFlagRequired("name")
 	hostsCreateCmd.Flags().String("transport", "amneziawg", "transport: amneziawg (default) or wireguard")
-	hostsCreateCmd.Flags().String("consumer-id", "", "invite a consumer by user id (uuid); omit for a single-owner host")
 	hostsCreateCmd.Flags().String("wg-pubkey", "", "44-char wg public key (optional at creation)")
 	hostsCreateCmd.Flags().Int("keepalive", 0, "persistent keepalive seconds (default: daemon applies 25)")
 	hostsCreateCmd.Flags().String("params", "", "raw transport params (amneziawg junk header), valid json")
@@ -324,17 +272,13 @@ func init() {
 	hostsCreateCmd.Flags().String("preferred-ipv6", "", "pin the tunnel IPv6 (e.g. fd66:66::6)")
 	hostsCreateCmd.Flags().Int("preferred-port", 0, "pin the transport listen port (e.g. 6666)")
 
-	hostsRegisterKeyCmd.Flags().String("wg-pubkey", "", "44-char wg public key; read from stdin when omitted")
-
 	hostsConfigCmd.Flags().String("out", "", "write the config to FILE (mode 0600) instead of stdout")
 
 	hostsEditCmd.Flags().String("endpoint", "", "dial-in endpoint recorded for the host")
 	hostsEditCmd.Flags().Int("keepalive", 0, "persistent keepalive seconds")
-	hostsEditCmd.Flags().String("consumer-id", "", "invite (or replace) the consumer by user id")
-	hostsEditCmd.Flags().Bool("no-consumer", false, "drop the invitation: the host becomes single-owner again")
 
 	hostsCmd.AddCommand(hostsListCmd, hostsCreateCmd, hostsShowCmd, hostsRmCmd,
-		hostsStateCmd, hostsEditCmd, hostsRegisterKeyCmd, hostsConfigCmd)
+		hostsStateCmd, hostsEditCmd, hostsConfigCmd)
 
 	// Shell completion: choices for enum flags, nothing for opaque IDs.
 	carapace.Gen(hostsCreateCmd).FlagCompletion(carapace.ActionMap{
@@ -346,6 +290,6 @@ func init() {
 	)
 	carapace.Gen(hostsConfigCmd).PositionalCompletion(
 		carapace.ActionValues(),
-		carapace.ActionValues("client", "consumer"),
+		carapace.ActionValues("client", "xray"),
 	)
 }

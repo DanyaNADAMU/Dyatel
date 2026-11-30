@@ -17,12 +17,9 @@ const PrivateKeyPlaceholder = "{{PRIVATE_KEY}}"
 
 // WG renders wireguard / amneziawg configs.
 // Topology per host (RFC §4a): one proxer-side wg interface per host
-// (kernel ifname limit 15), ListenPort = host's pool port; two peers —
-// client and consumer — both dialing in with BYOK keys; the proxer routes
-// between them and NATs public ports to the client's tunnel IP.
-//
-// Roles (AGENTS.md): the Client is the NAT-behind machine the traffic is
-// proxied to; the Consumer is an optional invited peer dialing the tunnel.
+// (kernel ifname limit 15), ListenPort = host's pool port; one peer — the
+// client behind NAT, dialing in with a BYOK key; the proxer NATs public
+// ports to the client's tunnel IP.
 type WG struct {
 	cfg *config.Config
 }
@@ -63,19 +60,6 @@ func InterfaceNameFor(name, transport string) string {
 // behind NAT that the proxer forwards public ports to.
 func (w *WG) RenderClientConfig(h store.Host) ([]byte, error) {
 	return w.render(h, clientTpl)
-}
-
-// RenderConsumerConfig renders the consumer-side wg-quick config.
-// Requires the consumer to have registered their BYOK public key
-// (POST /hosts/{id}/consumer-key) so their tunnel IPs are allocated.
-func (w *WG) RenderConsumerConfig(h store.Host) ([]byte, error) {
-	if h.ConsumerWGPublicKey == nil || *h.ConsumerWGPublicKey == "" {
-		return nil, fmt.Errorf("consumer key not registered")
-	}
-	if h.ConsumerTunnelIPv4 == nil || h.ConsumerTunnelIPv6 == nil {
-		return nil, fmt.Errorf("consumer tunnel IPs not allocated")
-	}
-	return w.render(h, consumerTpl)
 }
 
 func (w *WG) render(h store.Host, tpl *template.Template) ([]byte, error) {
@@ -139,42 +123,12 @@ AllowedIPs = {{.ListenIP}}/32, {{.GWIPv6}}/128
 PersistentKeepalive = {{.Keepalive}}
 `
 
-const consumerTplStr = `[Interface]
-Address = {{.Host.ConsumerTunnelIPv4}}, {{.Host.ConsumerTunnelIPv6}}
-PrivateKey = {{.PrivateKey}}
-{{- if .IsAWG }}
-MTU = {{.MTU}}
-{{- end }}
-{{- if .IsAWG }}
-{{.AWG}}
-{{- end }}
-
-# client host {{.Host.Name}} (routed via the proxer)
-[Peer]
-PublicKey = {{.Host.GWPublicKey}}
-PresharedKey = {{.Host.WGPreSharedKey}}
-Endpoint = {{.Endpoint}}:{{.Host.ListenPort}}
-AllowedIPs = {{.Host.TunnelIPv4}}, {{.Host.TunnelIPv6}}
-PersistentKeepalive = {{.Keepalive}}
-`
-
-var (
-	clientTpl   = template.Must(template.New("client").Parse(clientTplStr))
-	consumerTpl = template.Must(template.New("consumer").Parse(consumerTplStr))
-)
+var clientTpl = template.Must(template.New("client").Parse(clientTplStr))
 
 // RenderGWConfig renders the proxer-side config for one host.
 func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 	if h.State != "active" {
 		return nil, nil // suspended hosts: interface absent (reconcile removes)
-	}
-	// Defence in depth: the API refuses a consumer key equal to the client's,
-	// but a row written before that guard (or by hand) must not turn into a
-	// silently broken interface. Two peers sharing a PublicKey means one of
-	// them loses its AllowedIPs, and the tunnel handshakes while carrying
-	// nothing — an error is far cheaper to diagnose.
-	if h.ConsumerWGPublicKey != nil && *h.ConsumerWGPublicKey != "" && *h.ConsumerWGPublicKey == h.WGPublicKey {
-		return nil, fmt.Errorf("host %q: consumer key equals the client key; one key cannot be two peers", h.Name)
 	}
 	var b strings.Builder
 	b.WriteString("# Managed by dyatel-core. Do not edit.\n")
@@ -193,26 +147,11 @@ func (w *WG) RenderGWConfig(h store.Host) ([]byte, error) {
 	}
 	b.WriteString("Table = off\n")
 	b.WriteString(fmt.Sprintf("# client %s (%s)\n", h.Name, h.Transport))
-	// The client peer exists only when its BYOK key is registered; a
-	// consumer-only host renders a valid peerless config until then.
+	// The client peer exists only once its BYOK key is registered.
 	if h.WGPublicKey != "" {
 		b.WriteString(fmt.Sprintf("[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s, %s\n\n",
 			h.WGPublicKey, h.WGPreSharedKey,
 			strings.TrimSuffix(h.TunnelIPv4, "/32"), strings.TrimSuffix(h.TunnelIPv6, "/128")))
 	}
-	if h.ConsumerWGPublicKey != nil && *h.ConsumerWGPublicKey != "" && h.ConsumerTunnelIPv4 != nil {
-		b.WriteString("# consumer\n")
-		b.WriteString(fmt.Sprintf("[Peer]\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s, %s\n\n",
-			*h.ConsumerWGPublicKey, h.WGPreSharedKey,
-			strings.TrimSuffix(*h.ConsumerTunnelIPv4, "/32"),
-			strings.TrimSuffix(deref(h.ConsumerTunnelIPv6), "/128")))
-	}
 	return []byte(b.String()), nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

@@ -14,14 +14,10 @@ export interface Host {
   name: string;
   node: string;
   owner_id: string;
-  consumer_id: string;
   wg_public_key: string;
   gw_public_key: string;
   tunnel_ipv4: string;
   tunnel_ipv6: string;
-  consumer_wg_public_key?: string | null;
-  consumer_tunnel_ipv4?: string | null;
-  consumer_tunnel_ipv6?: string | null;
   endpoint?: string | null;
   transport: "wireguard" | "amneziawg" | "xray-vless";
   listen_port: number;
@@ -92,12 +88,6 @@ export interface Token {
   revoked_at?: string | null;
   /** Present only in the create response: the one time the secret is shown. */
   token?: string;
-}
-
-export interface UserInfo {
-  id: string;
-  display_name: string;
-  is_admin: boolean;
 }
 
 export interface EventItem {

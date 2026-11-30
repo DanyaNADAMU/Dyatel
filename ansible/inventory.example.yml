@@ -17,7 +17,7 @@ all:
           dyatel_panel_nginx_behind_xray: false
           dyatel_panel_base_domain: "example.com"
     node:
-      # Dyatel consumer node
+      # Dyatel static-peer node
       hosts:
         node-01:
           ansible_host: node.example.com

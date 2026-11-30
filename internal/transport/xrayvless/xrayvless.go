@@ -1,9 +1,9 @@
 // Package xrayvless renders xray configs for the xray-vless transport
 // (RFC §3.4a, phase 2). Topology: one VLESS leg per host —
-// consumer →(vless over TLS)→ berg — where berg dials the real
+// operator client →(vless over TLS)→ berg — where berg dials the real
 // destination with a freedom outbound. The VLESS protocol carries the
 // destination address itself, so berg needs no per-forward config: each
-// consumer forward is a dokodemo-door inbound whose destination is
+// forward is a dokodemo-door inbound whose destination is
 // proxer_endpoint:target_port, routed into the vless outbound.
 //
 // Masquerade modes (copied from the Infra Glacier/Floe pattern):
@@ -62,7 +62,7 @@ type XrayParams struct {
 	// WSPath is the masquerade websocket path inside the real vhost
 	// URL space; required in nginx mode (Glacier: "/api/v1/events").
 	WSPath string `json:"ws_path,omitempty"`
-	// PublicPort is the berg-side public port the consumer dials in
+	// PublicPort is the berg-side public port the operator dials in
 	// nginx mode (the vhost TLS port, 443 by default); the pool port
 	// stays loopback-only.
 	PublicPort int `json:"public_port,omitempty"`
@@ -377,7 +377,7 @@ type clientConfig struct {
 }
 
 // RenderServerConfig renders the berg-side xray JSON for a single host.
-// Kept for single-host consumers (dyatelctl); the reconciler renders the
+// Kept for single-host clients (dyatelctl); the reconciler renders the
 // aggregated node-wide config via RenderServerConfigMulti.
 func (x *Xray) RenderServerConfig(h store.Host) ([]byte, error) {
 	return x.RenderServerConfigMulti([]store.Host{h})
@@ -492,11 +492,11 @@ func (x *Xray) RenderClientConfig(h store.Host) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// RenderConsumerConfig renders the consumer-side xray JSON: one
-// dokodemo-door inbound per forward on 127.0.0.1:public_port
+// RenderXrayClientConfig renders the operator-side xray JSON for xray-vless:
+// one dokodemo-door inbound per forward on 127.0.0.1:public_port
 // (destination = proxer_endpoint:target_port) routed into the single
 // vless outbound toward the proxer.
-func (x *Xray) RenderConsumerConfig(h store.Host, forwards []store.Forward) ([]byte, error) {
+func (x *Xray) RenderXrayClientConfig(h store.Host, forwards []store.Forward) ([]byte, error) {
 	p, err := ParseXrayParams(h.Params)
 	if err != nil {
 		return nil, err
@@ -523,7 +523,7 @@ func (x *Xray) RenderConsumerConfig(h store.Host, forwards []store.Forward) ([]b
 			OutboundTag: "vless",
 		})
 	}
-	// VLESS leg endpoint: in nginx mode the consumer dials the masquerade
+	// VLESS leg endpoint: in nginx mode the client dials the masquerade
 	// vhost (SNI domain on its TLS port, routed by the operator's nginx
 	// to the loopback-only xray ws inbound); in tls mode it dials the
 	// proxer's pool port directly.

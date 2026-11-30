@@ -162,32 +162,17 @@ func TestTokenRequiresLabel(t *testing.T) {
 	}
 }
 
-// TestPatchHost covers the post-creation edit surface: keepalive and
-// endpoint change, and switching the invited consumer.
+// TestPatchHost covers the post-creation edit surface: keepalive and endpoint.
 func TestPatchHost(t *testing.T) {
 	s := testServer(t)
 	owner := "patch-owner@example.test"
-	c1 := "patch-consumer-one@example.test"
-	c2 := "patch-consumer-two@example.test"
 
-	ids := map[string]string{}
-	for _, sub := range []string{owner, c1, c2} {
-		rec := do(t, s, "GET", "/api/v1/me", sub, "", nil)
-		if rec.Code != 200 {
-			t.Fatalf("provision %s: %d", sub, rec.Code)
-		}
-		var me struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &me)
-		ids[sub] = me.ID
-	}
+	do(t, s, "GET", "/api/v1/me", owner, "", nil)
 
 	in := map[string]any{
 		"name":          "patch-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		"wg_public_key": "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
 		"transport":     "wireguard",
-		"consumer_id":   ids[c1],
 	}
 	rec := do(t, s, "POST", "/api/v1/hosts", owner, "", in)
 	if rec.Code != 200 && rec.Code != 201 {
@@ -200,73 +185,46 @@ func TestPatchHost(t *testing.T) {
 	path := "/api/v1/hosts/" + h.ID
 	t.Cleanup(func() { do(t, s, "DELETE", path, owner, "", nil) })
 
-	// The first consumer registers their BYOK key so the switch below has
-	// something to actually invalidate.
-	// The consumer's device key must differ from the host's client key: one key
-	// cannot be two peers (that is the defect TestConsumerKeyMustDifferFromClientKey
-	// pins), so this uses a key of its own.
-	if rec := do(t, s, "POST", path+"/consumer-key", c1, "",
-		map[string]string{"wg_public_key": "d29ybGQgaGVsbG8gOTg3NjU0MzIxRkVQQ0JBREVGSA=="}); rec.Code != 204 {
-		t.Fatalf("register consumer key: got %d: %s", rec.Code, rec.Body)
+	// A stranger may not patch: only the owner (or an admin) edits the host.
+	if rec := do(t, s, "PATCH", path, "patch-stranger@example.test", "",
+		map[string]any{"keepalive": 10}); rec.Code != 403 && rec.Code != 404 {
+		t.Fatalf("stranger patch: got %d", rec.Code)
 	}
-
-	// Stranger and the consumers themselves may not patch: only the owner
-	// (or an admin) edits the host.
-	for _, sub := range []string{"patch-stranger@example.test", c1, c2} {
-		if rec := do(t, s, "PATCH", path, sub, "",
-			map[string]any{"keepalive": 10}); rec.Code != 403 && rec.Code != 404 {
-			t.Fatalf("non-owner %s patch: got %d", sub, rec.Code)
-		}
-	}
-	// Validation: out-of-range keepalive, an explicit self-consumer is the
-	// "no invitation" form (200, migration 0005), unknown consumer is 404.
+	// Validation: out-of-range keepalive is a bad request.
 	if rec := do(t, s, "PATCH", path, owner, "",
 		map[string]any{"keepalive": -1}); rec.Code != 400 {
 		t.Fatalf("negative keepalive: got %d, want 400", rec.Code)
 	}
-	if rec := do(t, s, "PATCH", path, owner, "",
-		map[string]any{"consumer_id": ids[owner]}); rec.Code != 200 {
-		t.Fatalf("consumer == owner must drop the invitation: got %d %s", rec.Code, rec.Body)
-	}
-	if rec := do(t, s, "PATCH", path, owner, "",
-		map[string]any{"consumer_id": "00000000-0000-0000-0000-000000000000"}); rec.Code != 404 {
-		t.Fatalf("unknown consumer: got %d, want 404", rec.Code)
-	}
-	// Owner changes keepalive + endpoint + consumer in one call.
+	// Owner changes keepalive + endpoint in one call.
 	rec = do(t, s, "PATCH", path, owner, "", map[string]any{
-		"keepalive":   10,
-		"endpoint":    "home.example.test:51820",
-		"consumer_id": ids[c2],
+		"keepalive": 10,
+		"endpoint":  "home.example.test:51820",
 	})
 	if rec.Code != 200 {
 		t.Fatalf("owner patch: got %d: %s", rec.Code, rec.Body)
 	}
 	var patched struct {
-		Keepalive           int     `json:"keepalive"`
-		Endpoint            string  `json:"endpoint"`
-		ConsumerID          string  `json:"consumer_id"`
-		ConsumerWGPublicKey *string `json:"consumer_wg_public_key"`
-		ConsumerTunnelIPv4  *string `json:"consumer_tunnel_ipv4"`
+		Keepalive int    `json:"keepalive"`
+		Endpoint  string `json:"endpoint"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
 		t.Fatal(err)
 	}
-	if patched.Keepalive != 10 || patched.Endpoint != "home.example.test:51820" || patched.ConsumerID != ids[c2] {
+	if patched.Keepalive != 10 || patched.Endpoint != "home.example.test:51820" {
 		t.Fatalf("patch not applied: %+v", patched)
-	}
-	// Security invariant: the outgoing consumer's key material must be gone,
-	// otherwise they keep a live peer on the gateway with the shared PSK.
-	if patched.ConsumerWGPublicKey != nil || patched.ConsumerTunnelIPv4 != nil {
-		t.Fatalf("consumer key/IP survived the switch: %+v", patched)
 	}
 }
 
-// TestListUsersSearch: the invitation picker needs a filtered directory.
+// TestListUsersSearch: the directory is an admin moderation tool, so it
+// answers 403 to a plain user and filters for an admin.
 func TestListUsersSearch(t *testing.T) {
 	s := testServer(t)
 	// Provision a known user, then find them by substring.
 	_ = do(t, s, "GET", "/api/v1/me", "directory-target@example.test", "", nil)
-	rec := do(t, s, "GET", "/api/v1/users?q=directory-target", "someone@example.test", "", nil)
+	if rec := do(t, s, "GET", "/api/v1/users?q=directory-target", "someone@example.test", "", nil); rec.Code != 403 {
+		t.Fatalf("non-admin directory: got %d, want 403", rec.Code)
+	}
+	rec := do(t, s, "GET", "/api/v1/users?q=directory-target", "", "correcthorse", nil)
 	if rec.Code != 200 {
 		t.Fatalf("list users: got %d: %s", rec.Code, rec.Body)
 	}
@@ -286,7 +244,7 @@ func TestListUsersSearch(t *testing.T) {
 		t.Fatalf("search missed the provisioned user: %+v", us)
 	}
 	// Empty result is [] and not null.
-	rec = do(t, s, "GET", "/api/v1/users?q=definitely-no-such-user-xyz", "someone@example.test", "", nil)
+	rec = do(t, s, "GET", "/api/v1/users?q=definitely-no-such-user-xyz", "", "correcthorse", nil)
 	if rec.Code != 200 || rec.Body.String() != "[]\n" {
 		t.Fatalf("empty users: got %d %q", rec.Code, rec.Body.String())
 	}
@@ -358,16 +316,9 @@ func TestReconcileTrigger(t *testing.T) {
 func TestHostAddressPinning(t *testing.T) {
 	s := testServer(t)
 	owner := "pin-owner-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "@example.test"
-	consumerSub := "pin-consumer-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "@example.test"
+	do(t, s, "GET", "/api/v1/me", owner, "", nil)
 
-	rec := do(t, s, "GET", "/api/v1/me", consumerSub, "", nil)
-	if rec.Code != 200 {
-		t.Fatalf("provision consumer: %d", rec.Code)
-	}
-	var consumer struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &consumer)
+	rec := do(t, s, "GET", "/api/v1/me", owner, "", nil)
 
 	// Pick a free octet and port: the smoke database is shared with the client
 	// integration test and keeps rows from earlier runs, so a hard-coded pin
@@ -387,7 +338,6 @@ func TestHostAddressPinning(t *testing.T) {
 		body["name"] = name
 		body["wg_public_key"] = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
 		body["transport"] = "wireguard"
-		body["consumer_id"] = consumer.ID
 		return do(t, s, "POST", "/api/v1/hosts", owner, "", body)
 	}
 

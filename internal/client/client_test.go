@@ -17,10 +17,10 @@ import (
 
 // Wire fixtures pin the daemon's canonical snake_case json contract.
 const cannedHost = `{"id":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","name":"mc","node":"berg",` +
-	`"owner_id":"6ba7b811-9dad-11d1-80b4-00c04fd430c8","consumer_id":"6ba7b812-9dad-11d1-80b4-00c04fd430c8",` +
+	`"owner_id":"6ba7b811-9dad-11d1-80b4-00c04fd430c8",` +
 	`"wg_public_key":"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY=","wg_pre_shared_key":"","gw_private_key":"",` +
 	`"gw_public_key":"R0dQVUJL","tunnel_ipv4":"10.13.36.2/32","tunnel_ipv6":"fd00:36::2/128",` +
-	`"consumer_wg_public_key":null,"consumer_tunnel_ipv4":null,"consumer_tunnel_ipv6":null,"endpoint":null,` +
+	`"endpoint":null,` +
 	`"transport":"amneziawg","listen_port":51901,"params":"eyJqYyI6NH0=","keepalive":25,"state":"active"}`
 
 const cannedForward = `{"id":"6ba7b814-9dad-11d1-80b4-00c04fd430c8",` +
@@ -72,13 +72,13 @@ func newTestDaemon(t *testing.T) (*Client, *recorder) {
 	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/dns", 200, `[{"id":"d1","forward_id":"f1","name":"mc1.test.nada.mu","created_at":"2026-11-27T00:00:00Z"}]`)
 	handle("/api/v1/forwards/f1/dns", 200, `{"id":"d1","forward_id":"f1","name":"mc1.test.nada.mu","created_at":"2026-11-27T00:00:00Z"}`)
 	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/config/client", 200, "[Interface]\nPrivateKey = ...\n")
-	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/config/consumer", 200, "[Interface]\nPrivateKey = ...\n")
+	handle("/api/v1/hosts/6ba7b810-9dad-11d1-80b4-00c04fd430c8/config/xray", 200, "{\"inbounds\":[]}\n")
 	handle("/api/v1/hosts/new/forwards", 200, cannedForward)
 	handle("/api/v1/hosts/new/", 200, cannedHost)
 	handle("/api/v1/unauthorized", 401, "401: unauthenticated\n")
 	handle("/api/v1/forbidden", 403, "403\n")
 	handle("/api/v1/badrequest", 400, "400: bad name (a-z0-9-)\n")
-	handle("/api/v1/precondition", 412, "412: consumer key not registered\n")
+	handle("/api/v1/precondition", 412, "412: xray params missing\n")
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -156,7 +156,7 @@ func TestHostWireFieldNames(t *testing.T) {
 	if h.Name != "mc" || h.Transport != "amneziawg" || h.ListenPort != 51901 || h.Keepalive != 25 || h.State != "active" {
 		t.Fatalf("host decode: %+v", h)
 	}
-	if h.Endpoint != nil || h.ConsumerWGPublicKey != nil {
+	if h.Endpoint != nil {
 		t.Fatalf("nullable fields must stay nil: %+v", h)
 	}
 	params, err := h.DecodedParams()
@@ -221,7 +221,7 @@ func TestCreateAndMutations(t *testing.T) {
 	cl, rec := newTestDaemon(t)
 
 	h, err := cl.CreateHost(CreateHostRequest{
-		Name: "mc", Transport: "amneziawg", ConsumerID: "6ba7b812-9dad-11d1-80b4-00c04fd430c8",
+		Name: "mc", Transport: "amneziawg",
 		Keepalive: 25, Params: json.RawMessage(`{"jc":4}`),
 	})
 	if err != nil || h.Name != "mc" {
@@ -234,9 +234,11 @@ func TestCreateAndMutations(t *testing.T) {
 	if err := json.Unmarshal([]byte(rec.body), &sent); err != nil {
 		t.Fatalf("create body: %s (%v)", rec.body, err)
 	}
-	if sent["name"] != "mc" || sent["transport"] != "amneziawg" ||
-		sent["consumer_id"] != "6ba7b812-9dad-11d1-80b4-00c04fd430c8" {
+	if sent["name"] != "mc" || sent["transport"] != "amneziawg" {
 		t.Fatalf("create payload: %v", sent)
+	}
+	if _, ok := sent["consumer_id"]; ok {
+		t.Fatalf("create payload still carries consumer_id: %v", sent)
 	}
 	params, ok := sent["params"].(map[string]any)
 	if !ok || params["jc"].(float64) != 4 {
@@ -263,20 +265,11 @@ func TestCreateAndMutations(t *testing.T) {
 	}{
 		{"delete host", func() error { return cl.DeleteHost("new") }},
 		{"set state", func() error { return cl.SetState("new", "suspended") }},
-		{"register consumer", func() error { return cl.RegisterConsumerKey("new", strings.Repeat("A", 44)) }},
 		{"delete forward", func() error { return cl.DeleteForward("new", "6ba7b814-9dad-11d1-80b4-00c04fd430c8") }},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
-		}
-		if rec.path == "/api/v1/hosts/new/consumer-key" {
-			if got := rec.body; got != `{"wg_public_key":"`+strings.Repeat("A", 44)+`"}` {
-				t.Fatalf("consumer key payload: %s", got)
-			}
-			if rec.auth != "Bearer dyatel_testtoken" {
-				t.Fatalf("consumer key auth: %q", rec.auth)
-			}
 		}
 	}
 }
@@ -290,12 +283,12 @@ func TestClientConfigText(t *testing.T) {
 	if !strings.HasPrefix(string(raw), "[Interface]") {
 		t.Fatalf("config text: %q", raw)
 	}
-	raw, err = cl.ConsumerConfig("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+	raw, err = cl.XrayConfig("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(raw), "[Interface]") {
-		t.Fatalf("consumer config text: %q", raw)
+	if !strings.Contains(string(raw), "inbounds") {
+		t.Fatalf("xray config text: %q", raw)
 	}
 }
 
@@ -310,7 +303,7 @@ func TestErrorSurfacing(t *testing.T) {
 		{"/unauthorized", "401: unauthenticated", 401},
 		{"/forbidden", "403", 403},
 		{"/badrequest", "400: bad name (a-z0-9-)", 400},
-		{"/precondition", "412: consumer key not registered", 412},
+		{"/precondition", "412: xray params missing", 412},
 	}
 	for _, tc := range cases {
 		_, err := cl.Do(http.MethodGet, tc.path, nil)

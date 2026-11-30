@@ -165,16 +165,16 @@ func TestRenderServerConfigCertFiles(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfig(t *testing.T) {
+func TestRenderXrayClientConfig(t *testing.T) {
 	x := New(testCfg())
 	h := testHost(validParams)
 	fwds := []store.Forward{
 		{PublicPort: 18001, TargetPort: 22, Proto: "tcp", Label: "ssh"},
 		{PublicPort: 18002, TargetPort: 53, Proto: "udp", Label: "dns"},
 	}
-	out, err := x.RenderConsumerConfig(h, fwds)
+	out, err := x.RenderXrayClientConfig(h, fwds)
 	if err != nil {
-		t.Fatalf("RenderConsumerConfig: %v", err)
+		t.Fatalf("RenderXrayClientConfig: %v", err)
 	}
 	if low := strings.ToLower(string(out)); strings.Contains(low, "reality") {
 		t.Fatalf("rendered client config mentions reality:\n%s", out)
@@ -244,13 +244,13 @@ func TestRenderConsumerConfig(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfigEndpointWithPort(t *testing.T) {
+func TestRenderXrayClientConfigEndpointWithPort(t *testing.T) {
 	// proxer_endpoint may carry a port; the dokodemo destination host is
 	// still only the host part (target_port comes from the forward).
 	p := `{"sni":"a.example.com","uuid":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","proxer_endpoint":"198.51.100.7:8443"}`
-	out, err := New(testCfg()).RenderConsumerConfig(testHost(p), []store.Forward{{PublicPort: 18001, TargetPort: 22, Proto: "tcp"}})
+	out, err := New(testCfg()).RenderXrayClientConfig(testHost(p), []store.Forward{{PublicPort: 18001, TargetPort: 22, Proto: "tcp"}})
 	if err != nil {
-		t.Fatalf("RenderConsumerConfig: %v", err)
+		t.Fatalf("RenderXrayClientConfig: %v", err)
 	}
 	if strings.Contains(string(out), "8443") {
 		t.Fatalf("proxer endpoint port must not leak into the dokodemo destination:\n%s", out)
@@ -334,11 +334,11 @@ func TestRenderersRejectBadParams(t *testing.T) {
 	if _, err := x.RenderServerConfig(h); err == nil {
 		t.Fatal("RenderServerConfig must reject params without uuid/proxer_endpoint")
 	}
-	if _, err := x.RenderConsumerConfig(h, nil); err == nil {
-		t.Fatal("RenderConsumerConfig must reject params without uuid/proxer_endpoint")
+	if _, err := x.RenderXrayClientConfig(h, nil); err == nil {
+		t.Fatal("RenderXrayClientConfig must reject params without uuid/proxer_endpoint")
 	}
 	if _, err := x.RenderClientConfig(h); err == nil {
-		t.Fatal("RenderConsumerConfig must reject params without uuid/proxer_endpoint")
+		t.Fatal("RenderXrayClientConfig must reject params without uuid/proxer_endpoint")
 	}
 }
 
@@ -446,10 +446,10 @@ func TestRenderServerConfigTLSFallback(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfigNginxMode(t *testing.T) {
+func TestRenderXrayClientConfigNginxMode(t *testing.T) {
 	x := New(testCfg())
 	h := testHost(`{"sni":"git.example.com","uuid":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","proxer_endpoint":"198.51.100.7","mode":"nginx","ws_path":"/api/v1/events","public_port":8443}`)
-	out, err := x.RenderConsumerConfig(h, []store.Forward{{
+	out, err := x.RenderXrayClientConfig(h, []store.Forward{{
 		ID:         uuid.New(),
 		HostID:     h.ID,
 		PublicPort: 15490,
@@ -457,7 +457,7 @@ func TestRenderConsumerConfigNginxMode(t *testing.T) {
 		Proto:      "tcp",
 	}})
 	if err != nil {
-		t.Fatalf("RenderConsumerConfig: %v", err)
+		t.Fatalf("RenderXrayClientConfig: %v", err)
 	}
 	s := string(out)
 	for _, want := range []string{
@@ -475,11 +475,11 @@ func TestRenderConsumerConfigNginxMode(t *testing.T) {
 	}
 }
 
-func TestRenderConsumerConfigTLSModeUnchanged(t *testing.T) {
+func TestRenderXrayClientConfigTLSModeUnchanged(t *testing.T) {
 	x := New(testCfg())
-	out, err := x.RenderConsumerConfig(testHost(validParams), nil)
+	out, err := x.RenderXrayClientConfig(testHost(validParams), nil)
 	if err != nil {
-		t.Fatalf("RenderConsumerConfig: %v", err)
+		t.Fatalf("RenderXrayClientConfig: %v", err)
 	}
 	s := string(out)
 	for _, want := range []string{

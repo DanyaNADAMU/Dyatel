@@ -40,14 +40,12 @@ func resetGenFlags(t *testing.T) {
 
 func TestGenWireguard(t *testing.T) {
 	out := gen(t, "wireguard", "--name", "demo", "--transport", "wireguard", "--port", "51821",
-		"--client-pubkey", "CLIENTPUB", "--consumer-pubkey", "CONSUMERPUB")
+		"--client-pubkey", "CLIENTPUB")
 	for _, want := range []string{
 		"=== proxer (gw) config ===",
 		"ListenPort = 51821",
 		"PublicKey = CLIENTPUB",
-		"PublicKey = CONSUMERPUB",
 		"=== client config ===",
-		"=== consumer config ===",
 		"Endpoint = dyatel.test.nada.mu:51821",
 		"# psk (generated): ",
 		"# proxer gw private key (generated): ",
@@ -67,19 +65,6 @@ func TestGenWireguardDefaultsSkipCoreListenIP(t *testing.T) {
 	}
 	if strings.Count(out, "AllowedIPs = 10.66.66.2,") != 1 {
 		t.Errorf("client tunnel IP should appear exactly once in proxer config:\n%s", out)
-	}
-}
-
-func TestGenConsumerConfigSkippedWithoutConsumerKey(t *testing.T) {
-	out := gen(t, "wireguard", "--name", "demo")
-	if !strings.Contains(out, "register a consumer BYOK key") {
-		t.Errorf("consumer config should be skipped with a hint:\n%s", out)
-	}
-	if strings.Contains(out, "=== consumer config ===") {
-		t.Errorf("consumer config rendered without a consumer key:\n%s", out)
-	}
-	if !strings.Contains(out, "=== client config ===") {
-		t.Errorf("client config must always render:\n%s", out)
 	}
 }
 

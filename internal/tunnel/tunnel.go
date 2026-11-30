@@ -61,11 +61,6 @@ type Runner struct {
 
 	mu      sync.Mutex
 	closers map[Forward]io.Closer
-
-	// bridges holds the consumer-side local listeners; a separate map
-	// because they are addressed by local port, not by a published forward.
-	bmu     sync.Mutex
-	bridges map[int]io.Closer
 }
 
 // uapiFor renders what IpcSet expects, including the pinned listen port for
@@ -169,7 +164,6 @@ func Start(cfg *Config, targetHost string, logf func(string, ...any)) (*Runner, 
 		cfg: cfg, dev: dev, net: tnet, addrs: addrs,
 		targetHost: targetHost, logf: logf,
 		closers: map[Forward]io.Closer{},
-		bridges: map[int]io.Closer{},
 	}, nil
 }
 
@@ -485,7 +479,6 @@ func (r *Runner) Close() error {
 		delete(r.closers, f)
 	}
 	r.mu.Unlock()
-	_ = r.CloseBridges()
 	if r.dev != nil {
 		r.dev.Close() // returns nothing; the device is torn down synchronously
 	}

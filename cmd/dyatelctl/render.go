@@ -56,8 +56,8 @@ func printTable(w io.Writer, headers []string, rows [][]string) {
 	}
 }
 
-// dash renders an empty string or a nil pointer as '-': missing consumer
-// fields (before key registration) must not print as blank cells.
+// dash renders an empty string or a nil pointer as '-': a missing optional
+// value must not print as a blank cell.
 func dash[T string | *string](v T) string {
 	switch s := any(v).(type) {
 	case string:
