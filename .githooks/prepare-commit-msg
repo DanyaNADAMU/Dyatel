@@ -1,0 +1,35 @@
+#!/bin/sh
+# Prefill the task trailer from the worktree binding.
+#
+# A worktree is leased to a task (`wt new`/`wt bind` write <git-dir>/agent-tasks),
+# so the task a commit belongs to is already known. Adding the trailer here
+# means the author does not retype it, while `commit-msg` still verifies it —
+# the hook fills in a fact, it does not grant an exemption.
+set -e
+
+message_file="$1"
+case "${2:-}" in
+    # git supplies the message source; nothing here depends on it, but an
+    # amend of an empty message would produce a trailer-only subject.
+    "") ;;
+esac
+
+if [ ! -s "$message_file" ]; then
+    exit 0
+fi
+
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
+binding="$git_dir/agent-tasks"
+[ -f "$binding" ] || exit 0
+
+# Already claimed (a cherry-pick, a revert, or the author was explicit).
+if grep -qE '^Refs:[[:space:]]*[TP]-[0-9]{4,}' "$message_file"; then
+    exit 0
+fi
+
+ids=$(grep -E '^[TP]-[0-9]{4,}$' "$binding" | paste -sd, -)
+[ -n "$ids" ] || exit 0
+
+# Append as a trailer: after a blank line, at the end, so `git log` and the
+# gate agree that it is a trailer and not prose.
+printf '\nRefs: %s\n' "$ids" >> "$message_file"

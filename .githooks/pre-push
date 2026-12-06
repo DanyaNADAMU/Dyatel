@@ -1,21 +1,46 @@
 #!/bin/sh
-# OpenTimestamps: push OTS blockchain tags alongside code.
+# Two jobs, in this order: gate the commits, then push the OTS tags.
 #
-# This hook must never recurse: pushing refs/tags/ots/* is itself a git
-# push, so it re-enters this hook. The stdin guard exits when the remote
-# refs are exclusively ots tags (or there are none).
+# The gate check runs first because it may refuse the push: if it does, no OTS
+# tag should be pushed for commits that never become public.
 #
-# The push runs synchronously under a timeout. A backgrounded push is
-# orphaned the moment the hook exits; on a host whose PID 1 does not reap
-# (an application server started as PID 1, not an init), every orphan ends
-# up an unreaped zombie, and enough of them exhaust the pids cgroup.
-ots_only=1
+# Tag-only pushes are excluded from the gate: OTS proofs (`refs/tags/ots/*`)
+# and release tags carry no worktree and must not be gated on the pushing
+# clone's branch.
+#
+# The OTS push must never recurse: pushing refs/tags/ots/* is itself a git
+# push, so it re-enters this hook. The same stdin guard both excludes the gate
+# and stops the recursion. The push runs synchronously under a timeout: a
+# backgrounded push is orphaned the moment the hook exits, and on a host whose
+# PID 1 does not reap (an application server started as PID 1, not an init),
+# every orphan ends up an unreaped zombie, and enough of them exhaust the pids
+# cgroup.
+set -e
+
+tag_only=1
 while read -r local_ref local_sha remote_ref remote_sha; do
     case "$remote_ref" in
-        refs/tags/ots/*) ;;
-        *) ots_only=0 ;;
+        refs/tags/*) ;;
+        *) tag_only=0 ;;
     esac
 done
-[ "$ots_only" = "1" ] && exit 0
+
+if [ "$tag_only" = "1" ]; then
+    exit 0
+fi
+
+# Same rule as `commit-msg` and CI, applied to the range about to become
+# public. `commit-msg` already rejected a bad commit; this is the net for
+# commits made with --no-verify, amended, rebased, or fetched from elsewhere.
+if command -v taskctl >/dev/null 2>&1; then
+    taskctl_bin=taskctl
+elif [ -x /Projects/Tasks/bin/taskctl ]; then
+    taskctl_bin=/Projects/Tasks/bin/taskctl
+else
+    echo "pre-push: taskctl is not installed; the task gate is mandatory." >&2
+    echo "  Install the Agent image (taskctl is at /usr/local/bin) or set TASKCTL." >&2
+    exit 1
+fi
+"$taskctl_bin" gate --range origin/main..HEAD
 
 timeout 60 git push origin 'refs/tags/ots/*:refs/tags/ots/*' >/dev/null 2>&1 || true
