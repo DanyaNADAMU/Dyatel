@@ -1,22 +1,15 @@
 #!/bin/sh
-# The commit gate, first of three identical checkpoints.
+# Every commit must cite the one task its worktree is bound to.
 #
-# Same rule here, in `pre-push`, and in CI (`Workflows/task-gate.yml`): a commit
-# cites an open task with `Refs: T-XXXX`, the ids are bound to this worktree,
-# and a touched plan keeps an honest header.
-#
-# Fail closed when the tracker is missing: the rule is mandatory, and a hook
-# that silently passes because a tool is absent is worse than a loud failure.
+# Fail closed: a hook that silently passes because the tracker is missing is
+# worse than a loud failure, because it turns the rule into a suggestion.
 set -e
 
-if command -v taskctl >/dev/null 2>&1; then
-    taskctl_bin=taskctl
-elif [ -x /Projects/Tasks/bin/taskctl ]; then
-    taskctl_bin=/Projects/Tasks/bin/taskctl
-else
-    echo "commit-msg: taskctl is not installed; the task gate is mandatory." >&2
-    echo "  Install the Agent image (taskctl is at /usr/local/bin) or set TASKCTL." >&2
+tracker_bin=${TRACKER_BIN:-/Projects/Tracker/bin/tracker}
+if [ ! -x "$tracker_bin" ]; then
+    echo "commit-msg: $tracker_bin is missing or not executable" >&2
+    echo "  the tracker lives in the Tracker checkout; set TRACKER_BIN to override" >&2
     exit 1
 fi
 
-exec "$taskctl_bin" gate --message-file "$1"
+exec "$tracker_bin" gate --message-file "$1"

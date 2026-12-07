@@ -1,35 +1,22 @@
 #!/bin/sh
-# Prefill the task trailer from the worktree binding.
+# Fill in the task trailer from the worktree binding.
 #
-# A worktree is leased to a task (`wt new`/`wt bind` write <git-dir>/agent-tasks),
-# so the task a commit belongs to is already known. Adding the trailer here
-# means the author does not retype it, while `commit-msg` still verifies it —
-# the hook fills in a fact, it does not grant an exemption.
+# A worktree is bound to exactly one task (see `tracker` and `wt`), so the
+# author does not retype the ID; the trailer is a fact, not a permission. The
+# gate still verifies it afterwards — this hook only writes what is already true.
 set -e
 
 message_file="$1"
-case "${2:-}" in
-    # git supplies the message source; nothing here depends on it, but an
-    # amend of an empty message would produce a trailer-only subject.
-    "") ;;
-esac
-
-if [ ! -s "$message_file" ]; then
-    exit 0
-fi
+[ -s "$message_file" ] || exit 0
 
 git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
-binding="$git_dir/agent-tasks"
+binding="$git_dir/tracker-task"
 [ -f "$binding" ] || exit 0
 
-# Already claimed (a cherry-pick, a revert, or the author was explicit).
-if grep -qE '^Refs:[[:space:]]*[TP]-[0-9]{4,}' "$message_file"; then
-    exit 0
-fi
+task_id=$(tr -d '[:space:]' < "$binding")
+[ -n "$task_id" ] || exit 0
 
-ids=$(grep -E '^[TP]-[0-9]{4,}$' "$binding" | paste -sd, -)
-[ -n "$ids" ] || exit 0
+# Already claimed (cherry-pick, revert, or the author was explicit).
+grep -qE '^Refs:' "$message_file" && exit 0
 
-# Append as a trailer: after a blank line, at the end, so `git log` and the
-# gate agree that it is a trailer and not prose.
-printf '\nRefs: %s\n' "$ids" >> "$message_file"
+printf '\nRefs: %s\n' "$task_id" >> "$message_file"
