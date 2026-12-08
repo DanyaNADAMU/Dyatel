@@ -1,3 +1,12 @@
+---
+project: Dyatel
+ruleset: 2
+class: service
+staging: test
+production: glacier
+summary: Tunnel and proxy control panel — a Go core reconciling WireGuard, AmneziaWG and Xray from Postgres, with CLI and web panel as API clients.
+---
+
 # Dyatel — Project Agent Rules
 
 Dyatel is a tunnel/proxy control panel: a Go core daemon reconciling WireGuard /
@@ -50,38 +59,13 @@ when changing DB schema, `/api/v1`, addressing rules, or reconcile invariants.
 
 The core never imports interface code; interfaces never bypass the API.
 
-## Ansible
+## Routing
 
-- Deployment lives in `ansible/`: role `dyatel_core` (Ansible's job — files,
-  units, drop-ins), playbooks `core.yml`. Runtime peers/transports/UFW/NAT/DNS
-  stay in core code, never in Ansible templates.
-- `dyatel_gateway` on test is FROZEN at v1.0.1 — do not modify without the
-  user's explicit say-so.
-- Testbed-first: everything lands on `test` (Berg) and reaches `changed=0`
-  idempotency before merge; production deploys only via signed tags + CHANGELOG.
-- Verification contours: staging is `test` (Server+Proxer) ← `tiny` and
-  `berg`; production is `glacier` (Server+Proxer) ← `tiny`, then the real
-  client `agent@Danya` (personal laptop behind home NAT, reached through the
-  `agent-gate` reverse SSH from `berg:2222`, see `Infra/inventory/workstations`).
-- Secrets only via `Infra` vault (`CHANGE_ME_*` placeholders here); never in
-  this repo. UFW, not raw iptables. systemd units, not cron.
-
-## CI/CD
-
-- GitHub Actions only. `ci.yml` (gitleaks, go-test with Postgres, web-build,
-  ansible-lint, cross-build) runs on every push and PR; `release.yml` runs on
-  `v*` tags and publishes cross-platform binaries, the panel bundle and the
-  source archive with `SHA256SUMS`, OpenTimestamps and Sigstore provenance.
-- The shared, secret-free catalog `Danyanadamu/Workflows` is pinned by `@v1`
-  (`release-precheck`, `sast`, `protection-audit`, `ots`); every third-party
-  action is pinned by full commit SHA.
-- **CI never deploys Dyatel.** `dyatel-core` and the panel reach servers
-  through Ansible (`Infra`), which is the only party that can capture the
-  previous artifact and roll back; CI's job is to make the shipped bytes
-  verifiable. Releases never ride on plain commits to `main`.
-- Protection drift is audited against `.github/protection-expected.json`
-  weekly; release tags are immutable (`v*` ruleset: no deletion, no
-  force-move), so a tag is cut exactly once, on the merge commit.
+| Before you… | Read |
+|---|---|
+| touch `ansible/`, deploy, or verify a contour | `docs/procedures/deploy.md` |
+| change a workflow, pin, or the release path | `docs/procedures/ci.md` |
+| change DB schema, `/api/v1` or reconcile invariants | `docs/RFC-core.md` |
 
 ## Conventions
 

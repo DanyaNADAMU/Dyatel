@@ -1,9 +1,18 @@
 #!/bin/sh
-# OpenTimestamps: upgrade previous proofs and submit new commit hash if due.
+# Intentionally inert: OpenTimestamps does not run on commit any more.
 #
-# Both calls are synchronous on purpose. A backgrounded ots run outlives
-# the hook as an orphan, and where PID 1 does not reap (application PID 1
-# instead of an init) each orphan becomes a permanent zombie that eats a
-# pids cgroup slot.
-git ots upgrade >/dev/null 2>&1 || true
-timeout 120 git ots run >/dev/null 2>&1 || true
+# Why the file still exists: `Template/scripts/retrofit.sh` copies every hook by
+# name, so deleting this one would leave the old, OTS-running version behind in
+# every repository that already has it. A documented no-op converges everywhere.
+#
+# Why nothing runs here (ADR-0007): a repository-wide `git ots upgrade` inside a
+# feature worktree refreshed proofs that belong to `main`, `prepare-commit-msg`
+# then labelled those proof commits with the feature task's `Refs:`, and the
+# binary proof files conflicted on the next parallel branch. It also stalled
+# ordinary commits for up to 120 seconds, silently, because every call ended in
+# `|| true`.
+#
+# Anchoring now happens where the scheduler lives and where the commit graph is
+# stable: `ots-cron.yml` -> `Workflows/ots.yml` on `main` daily, and
+# `scripts/release.sh` before a release tag. See `docs/adr/0007-ots-anchors-main.md`.
+exit 0

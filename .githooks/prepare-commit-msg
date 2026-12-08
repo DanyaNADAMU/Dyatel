@@ -9,6 +9,14 @@ set -e
 message_file="$1"
 [ -s "$message_file" ] || exit 0
 
+# Commits written by git-ots carry `OpenTimestamps-Generated: true`. They are
+# bookkeeping for proofs, not work on a task, so a task trailer would attach a
+# proof to a commitment it does not belong to (ADR-0007). `tracker gate` exempts
+# them on the same condition.
+if grep -q '^OpenTimestamps-Generated: true$' "$message_file"; then
+    exit 0
+fi
+
 git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
 binding="$git_dir/tracker-task"
 [ -f "$binding" ] || exit 0
