@@ -3,7 +3,7 @@ name: OpenTimestamps Daily Upgrade & Verify
 # Caller stub: the full oracle logic (double-source block-header
 # cross-check against BitCoinRPC.xyz + GetBlock) lives in the public
 # Workflows repo, pinned by its signed v1 tag. The GetBlock endpoint
-# URL stays in this repo's secrets — public workflows hold zero
+# URL stays in this repository's secrets — public workflows hold zero
 # secrets by design.
 on:
   schedule:

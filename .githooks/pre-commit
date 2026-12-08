@@ -19,3 +19,14 @@ if [ -n "$UNENCRYPTED_VAULTS" ]; then
     printf "  ansible-vault encrypt --vault-id <staging|production> <file>\n"
     exit 1
 fi
+
+# Context budgets: an always-on rules file that grows past its budget is paid
+# for on every request, so the limit is enforced at commit time, not in review.
+if [ -x scripts/context-budget.sh ]; then
+    scripts/context-budget.sh --check || exit 1
+fi
+
+# ADR corpus integrity: unique ids, supersede symmetry, generated index fresh.
+if [ -x scripts/adr-index.sh ]; then
+    scripts/adr-index.sh --check --quiet || exit 1
+fi
