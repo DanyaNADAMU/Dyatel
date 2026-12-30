@@ -1,0 +1,138 @@
+/*
+ * Park design tokens — the single source of truth for colour, radius and type.
+ *
+ * Direction: "Mineral / Pine" — warm stone neutrals taken from the duck mark
+ * (cream #faf9f4) and a muted pine accent that bridges the duck's greens
+ * (fill hue ~101, outline hue ~140) without becoming neon.
+ *
+ * Consumed by every Tailwind v4 surface: Utka (admin + dash), Dyatel panel,
+ * identity-portal (standalone CLI), the landing (Astro). Copy this file, do not
+ * re-implement it: CI compares its sha256 against the pin in DESIGN_PIN.
+ *
+ * Rules:
+ *  - never hard-code a palette class (slate-, zinc-, emerald-, gray-, neutral-)
+ *    or a literal #hex / rgb() outside this file;
+ *  - both themes are derived from the same names, so a component written with
+ *    semantic classes works in light and dark without edits;
+ *  - colours are oklch; the sRGB hex values used by email templates are
+ *    generated from these values, never written by hand.
+ */
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-scrim: var(--scrim);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --radius-xs: calc(var(--radius) * 0.5);
+  --radius-sm: calc(var(--radius) * 0.7);
+  --radius-md: calc(var(--radius) * 0.85);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+/* Dark is a class on <html>, applied before first paint by a blocking
+ * inline script that reads the saved choice and prefers-color-scheme. */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces — warm stone, the duck's own cream at the light end. */
+  --background: oklch(0.978 0.004 95);
+  --foreground: oklch(0.235 0.018 150);
+  --card: oklch(0.995 0.002 95);
+  --card-foreground: oklch(0.235 0.018 150);
+  --popover: oklch(0.995 0.002 95);
+  --popover-foreground: oklch(0.235 0.018 150);
+
+  /* Pine accent — muted by design; the duck's vivid green is a mark, not a UI colour. */
+  --primary: oklch(0.485 0.1 152);
+  --primary-foreground: oklch(0.985 0.006 95);
+  --secondary: oklch(0.955 0.008 120);
+  --secondary-foreground: oklch(0.3 0.03 152);
+  --accent: oklch(0.94 0.02 150);
+  --accent-foreground: oklch(0.3 0.04 152);
+
+  /* Quiet text and separators. */
+  --muted: oklch(0.955 0.006 95);
+  --muted-foreground: oklch(0.5 0.012 120);
+  --border: oklch(0.9 0.006 95);
+  --input: oklch(0.9 0.006 95);
+  --ring: oklch(0.55 0.1 152);
+
+  /* The layer behind a modal. One value for both themes: a scrim must darken
+   * whatever it covers, so it cannot follow --foreground, which inverts. */
+  --scrim: oklch(0.15 0.01 150 / 55%);
+
+  /* Status. Semantic, never used for decoration. */
+  --destructive: oklch(0.55 0.19 27);
+  --destructive-foreground: oklch(0.985 0.005 95);
+  --success: oklch(0.52 0.13 145);
+  --success-foreground: oklch(0.985 0.005 95);
+  --warning: oklch(0.62 0.13 70);
+  --warning-foreground: oklch(0.985 0.005 95);
+
+  /* Shape and type. Inter and JetBrains Mono are self-hosted; the stacks
+   * degrade without a network so a CDN outage never breaks layout. */
+  --radius: 0.625rem;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: oklch(0.185 0.008 150);
+  --foreground: oklch(0.96 0.006 95);
+  --card: oklch(0.225 0.01 150);
+  --card-foreground: oklch(0.96 0.006 95);
+  --popover: oklch(0.225 0.01 150);
+  --popover-foreground: oklch(0.96 0.006 95);
+
+  --primary: oklch(0.78 0.12 148);
+  --primary-foreground: oklch(0.2 0.03 152);
+  --secondary: oklch(0.28 0.012 150);
+  --secondary-foreground: oklch(0.96 0.006 95);
+  --accent: oklch(0.3 0.02 150);
+  --accent-foreground: oklch(0.96 0.006 95);
+
+  --muted: oklch(0.28 0.012 150);
+  --muted-foreground: oklch(0.73 0.01 95);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.7 0.1 148);
+
+  --scrim: oklch(0.15 0.01 150 / 55%);
+
+  --destructive: oklch(0.65 0.17 25);
+  --destructive-foreground: oklch(0.16 0.02 25);
+  --success: oklch(0.75 0.13 145);
+  --success-foreground: oklch(0.18 0.03 150);
+  --warning: oklch(0.8 0.13 80);
+  --warning-foreground: oklch(0.2 0.03 80);
+}

@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Dyatel — tunnel manager</title>
+    <!-- Theme before first paint: a class set after CSS loads flashes the wrong
+         background, and the panel is used over slow mobile links where that
+         flash is the first thing a user sees. Order: park cookie, local storage,
+         system preference. -->
+    <script>
+      (function () {
+        try {
+          var m = document.cookie.match(/(?:^|;\s*)dyatel_theme=(light|dark)/);
+          var t = (m && m[1]) || localStorage.getItem("dyatel_theme");
+          if (t !== "light" && t !== "dark") {
+            t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          }
+          document.documentElement.classList.toggle("dark", t === "dark");
+          document.documentElement.style.colorScheme = t;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

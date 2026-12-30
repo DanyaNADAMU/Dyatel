@@ -4,14 +4,15 @@ import { api } from "./api";
 import { complete, mgr, signin } from "./auth";
 import { clearCred, getCred, setCred, type Credential } from "./session";
 import { LangProvider, useI18n } from "./i18n";
+import { currentTheme, toggleTheme } from "./theme";
 import Hosts from "./Hosts";
 import Status from "./Status";
 import Tokens from "./Tokens";
 import Events from "./Events";
 
 // Top-level auth state machine. Two entry paths, one session shape:
-//  - Authentik OIDC code flow (PKCE) for normal humans;
-//  - break-glass Basic (the single fallback admin) for Authentik outages.
+//  - SSO (OIDC PKCE) for normal humans;
+//  - break-glass Basic (the single fallback admin) for an SSO outage.
 export default function App() {
   return (
     <LangProvider>
@@ -25,11 +26,28 @@ function LangToggle() {
   return (
     <button
       type="button"
-      className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-xs font-mono opacity-80 hover:opacity-100"
+      className="rounded border border-border px-2 py-0.5 text-xs font-mono opacity-80 hover:opacity-100"
       onClick={() => setLang(lang === "ru" ? "en" : "ru")}
       title="Switch language / Переключить язык"
     >
       {lang.toUpperCase()}
+    </button>
+  );
+}
+
+function ThemeToggle() {
+  // The class is already on <html> before React mounts (index.html), so this
+  // mirrors the DOM rather than deciding the theme itself.
+  const [theme, setThemeState] = useState(currentTheme);
+  return (
+    <button
+      type="button"
+      className="rounded border border-border px-2 py-0.5 text-xs font-mono opacity-80 hover:opacity-100"
+      onClick={() => setThemeState(toggleTheme())}
+      title="Switch theme / Переключить тему"
+      aria-label="Switch theme"
+    >
+      {theme === "dark" ? "◐" : "◑"}
     </button>
   );
 }
@@ -47,7 +65,7 @@ function AppInner() {
         location.search.includes("error=") ||
         location.hash.includes("code=");
       try {
-        // Returning from Authentik: complete the code flow, keep the access
+        // Returning from the identity provider: complete the code flow, keep the access
         // token in sessionStorage (tab-lifetime only).
         if (hasCallbackParams) {
           const u = await complete();
@@ -81,7 +99,7 @@ function AppInner() {
     clearCred();
     setCredState(null);
     void mgr.removeUser();
-    // Basic sessions end locally; OIDC ends at Authentik too.
+    // Basic sessions end locally; OIDC ends at the provider too.
     if (c?.auth === "oidc") location.href = `${location.origin}${location.pathname}`;
   };
 
@@ -141,7 +159,8 @@ function Login({
   return (
     <Shell>
       <div className="flex justify-end">
-        <LangToggle />
+        <ThemeToggle />
+            <LangToggle />
       </div>
       <div className="max-w-sm mx-auto mt-20 space-y-6">
         <div className="text-center">
@@ -149,12 +168,12 @@ function Login({
           <p className="text-sm opacity-70 mt-2">{t.tagline}</p>
         </div>
         <button
-          className="w-full rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 py-2.5 font-medium hover:opacity-90"
+          className="w-full rounded-lg bg-primary text-primary-foreground px-4 py-2.5 font-medium hover:opacity-90"
           onClick={() => void tryOidc()}
         >
-          {t.signInAuthentik}
+          {t.signInSso}
         </button>
-        {err && <p className="text-xs text-red-600">{err}</p>}
+        {err && <p className="text-xs text-destructive">{err}</p>}
         <details className="text-sm">
           <summary className="opacity-60 cursor-pointer select-none">{t.breakGlass}</summary>
           <form
@@ -166,20 +185,20 @@ function Login({
             }}
           >
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-2"
               placeholder={t.fallbackUser}
               value={user}
               onChange={(e) => setUser(e.target.value)}
             />
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-2"
               type="password"
               placeholder={t.password}
               value={pass}
               onChange={(e) => setPass(e.target.value)}
             />
             <button
-              className="w-full rounded-lg border border-zinc-400 dark:border-zinc-600 px-3 py-2 font-medium"
+              className="w-full rounded-lg border border-input px-3 py-2 font-medium"
               type="submit"
             >
               {t.signInBasic}
@@ -201,7 +220,7 @@ function Panel({ cred, onSignout }: { cred: Credential; onSignout: () => void })
     return (
       <Shell>
         <div className="mx-auto mt-24 text-center space-y-4">
-          <p className="text-red-600">
+          <p className="text-destructive">
             {t.apiError}: {String(me.error.message)}
           </p>
           <button className="underline" onClick={onSignout}>
@@ -223,12 +242,13 @@ function Panel({ cred, onSignout }: { cred: Credential; onSignout: () => void })
       <header className="flex items-center justify-between mb-2">
         <h1 className="text-2xl font-semibold">Dyatel</h1>
         <div className="flex items-center gap-3 text-sm">
-          <LangToggle />
+          <ThemeToggle />
+            <LangToggle />
           <span>
             {me.data.name}
             <span className="ml-1.5 opacity-50">{cred.auth}</span>
             {me.data.is_admin && (
-              <span className="ml-1.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 px-1.5 py-0.5 text-xs">
+              <span className="ml-1.5 rounded bg-warning/15 text-warning px-1.5 py-0.5 text-xs">
                 {t.admin}
               </span>
             )}
@@ -238,7 +258,7 @@ function Panel({ cred, onSignout }: { cred: Credential; onSignout: () => void })
           </button>
         </div>
       </header>
-      <nav className="flex gap-1 text-sm border-b border-zinc-200 dark:border-zinc-800 mb-6">
+      <nav className="flex gap-1 text-sm border-b border-border mb-6">
         {(["hosts", "tokens", "activity", "status"] as const)
           // status is the admin drift report: no point showing a 403 tab to
           // the users who cannot read it.
@@ -248,7 +268,7 @@ function Panel({ cred, onSignout }: { cred: Credential; onSignout: () => void })
               key={k}
               className={`px-3 py-2 -mb-px border-b-2 ${
                 tab === k
-                  ? "border-zinc-900 dark:border-zinc-100 font-medium"
+                  ? "border-primary font-medium"
                   : "border-transparent opacity-60 hover:opacity-100"
               }`}
               onClick={() => setTab(k)}

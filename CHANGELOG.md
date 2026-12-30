@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **The park's design tokens in the panel** (`web/src/styles/tokens.css`, pinned
+  in `DESIGN_PIN`): both themes derive from one set of semantic names, so a
+  component no longer carries a `dark:` variant for every colour. Copied from
+  the `Design` repository, never imported.
+- **A theme switch** (`◐` / `◑` beside the language switch): the class on
+  `<html>` is decided by a blocking script in `index.html` before first paint, so
+  the panel never flashes the wrong background. Order is park cookie, then
+  `localStorage`, then `prefers-color-scheme`.
+- **`scripts/check-style-drift.mjs`** and a `web-style-drift` CI job: application
+  code may use semantic classes only, and the copied token file must match its
+  `sha256` pin. A hand-written `zinc-700` or a stale copy fails the build.
+- **`web/src/i18n/{en,ru}.json`**: the dictionaries are data again, so a
+  translator can read them without JSX and the two locales can be diffed.
+
+### Changed
+- **"Authentik" is gone from the panel's vocabulary**: the sign-in button, the
+  device-flow explanation and the failure message say "SSO", because the park is
+  moving to Authelia (ADR-0022) and a provider name in a button ages badly.
+- **Colour comes from tokens only.** Every `zinc-*`, `emerald-*`, `amber-*` and
+  `red-*` class was replaced by its semantic counterpart (`border-border`,
+  `bg-card`, `text-muted-foreground`, `bg-success`, `text-destructive`, …); the
+  modal backdrop now uses the new `--scrim` token instead of `bg-black/40`.
+- **Language choice reaches the rest of the park** through a `dyatel_lang` cookie
+  when `VITE_COOKIE_DOMAIN` is set, with `localStorage` as the fallback so a
+  public clone never claims a domain it does not own.
+
 ## [v3.0.0] - 2026-11-30
 
 ### Removed
