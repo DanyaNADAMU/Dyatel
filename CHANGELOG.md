@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **License: MIT → AGPL-3.0-only.** Dyatel is a network service, so plain GPL
+  would leave the loophole open: a provider could fork it, run it for users and
+  never publish the changes, because serving is not distributing. The AGPL
+  requires a modified instance to offer its source to its users. Releases
+  published before this change stay available under MIT.
+
 ## [v3.0.0] - 2026-11-30
 
 ### Removed

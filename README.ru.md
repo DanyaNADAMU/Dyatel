@@ -1,7 +1,7 @@
 # Dyatel (Дятел) 🪵
 
 [![Bitcoin Timestamped](https://img.shields.io/badge/OpenTimestamps-Anchored-blue.svg)](https://opentimestamps.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0.html)
 
 > **Мультитранспортный игровой прокси и control plane для пробития NAT**  
 > Пробивайте глухие стены провайдерского CGNAT и открывайте домашние игровые серверы для всего мира через публичный шлюз: обфусцированный транспорт переживает DPI, а L4-путь остаётся с минимальными накладными расходами.
@@ -208,3 +208,15 @@ ansible-playbook playbooks/dyatel.yml -i inventory/dyatel/production.yml
 ## 📜 Криптографические доказательства
 
 Каждый коммит и релизный тег подписывается SSH-ключом Ed25519 (`.allowed_signers`) и математически фиксируется в блокчейне Bitcoin через **OpenTimestamps**.
+
+---
+
+## 📄 Лицензия
+
+Dyatel распространяется под **GNU Affero General Public License v3.0**
+([`LICENSE`](LICENSE)). Если вы запускаете изменённый Dyatel как сетевой сервис,
+вы обязаны предоставить пользователям этого сервиса изменённый исходный код —
+обычная GPL этого не требует, потому что сервер не считается распространением.
+
+Релизы, опубликованные до смены лицензии, остаются доступными под лицензией MIT,
+под которой они вышли.
