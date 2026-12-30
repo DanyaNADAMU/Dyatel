@@ -150,7 +150,18 @@ jobs:
           uv tool install --with ansible-core ansible-lint
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$ANSIBLE_COLLECTIONS_PATH"
-          ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"
+          # galaxy.ansible.com answers 503 often enough that a required check
+          # would otherwise fail every pull request in the repository for a
+          # reason none of them caused. Bounded retries, then a real failure.
+          for attempt in 1 2 3 4; do
+            if ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"; then
+              exit 0
+            fi
+            echo "::warning::collection install failed (attempt ${attempt}/4) — retrying"
+            sleep $((attempt * 15))
+          done
+          echo "::error::ansible-galaxy could not reach the collection registry after 4 attempts"
+          exit 1
 
       - name: Run ansible-lint (production profile)
         env:

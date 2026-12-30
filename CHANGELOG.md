@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`web/src/i18n/{en,ru}.json`**: the dictionaries are data again, so a
   translator can read them without JSX and the two locales can be diffed.
 
+### Fixed
+- **`ansible-lint` no longer fails the whole repository on a `galaxy.ansible.com`
+  outage.** The collection install is a required check, so a third-party 503
+  blocked every pull request for a reason none of them caused; it now retries
+  four times with backoff before failing.
+
 ### Changed
 - **"Authentik" is gone from the panel's vocabulary**: the sign-in button, the
   device-flow explanation and the failure message say "SSO", because the park is
