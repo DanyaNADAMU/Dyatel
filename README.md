@@ -1,7 +1,7 @@
 # Dyatel (Дятел) 🪵
 
 [![Bitcoin Timestamped](https://img.shields.io/badge/OpenTimestamps-Anchored-blue.svg)](https://opentimestamps.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0.html)
 
 > **Multi-transport game proxy & NAT traversal control plane**  
 > Drill through residential CGNAT walls and expose your self-hosted game servers to the world through a public gateway, with an obfuscated transport that survives DPI and a low-latency L4 data path.
@@ -211,3 +211,15 @@ PAT management, audit feed. Step-by-step operator guide:
 ## 📜 Cryptographic Proofs & Verification
 
 Every commit and tag in Dyatel is cryptographically signed using SSH Ed25519 keys (`.allowed_signers`) and mathematically anchored into the Bitcoin blockchain via **OpenTimestamps**.
+
+---
+
+## 📄 License
+
+Dyatel is licensed under the **GNU Affero General Public License v3.0**
+([`LICENSE`](LICENSE)). Running a modified Dyatel as a network service obliges
+you to offer the modified source to that service's users — plain GPL would not,
+because a server is not a distribution.
+
+Releases published before this licence change remain available under the MIT
+license they carried at the time.
