@@ -142,26 +142,53 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Install Ansible collections and ansible-lint
+      # Collections are the only reason this job needs the network, and
+      # galaxy.ansible.com is a third party that was answering 503 for hours on
+      # 2026-12-30 — long enough to block every pull request in the repository
+      # through a required check none of them had touched. A warm cache removes
+      # the dependency for the common case; the git fallback removes it for the
+      # cold one.
+      - name: Cache Ansible collections
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ansible-collections
+          key: ansible-collections-${{ hashFiles('ansible/requirements.yml') }}
+
+      - name: Install ansible-lint
+        run: |
+          set -euo pipefail
+          uv tool install --with ansible-core ansible-lint
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Ansible collections
         env:
           ANSIBLE_COLLECTIONS_PATH: ${{ runner.temp }}/ansible-collections
         run: |
           set -euo pipefail
-          uv tool install --with ansible-core ansible-lint
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$ANSIBLE_COLLECTIONS_PATH"
-          # galaxy.ansible.com answers 503 often enough that a required check
-          # would otherwise fail every pull request in the repository for a
-          # reason none of them caused. Bounded retries, then a real failure.
-          for attempt in 1 2 3 4; do
-            if ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"; then
-              exit 0
-            fi
-            echo "::warning::collection install failed (attempt ${attempt}/4) — retrying"
-            sleep $((attempt * 15))
+
+          need=""
+          for collection in $(sed -n 's/^ *- *name: *//p' ansible/requirements.yml); do
+            [ -d "$ANSIBLE_COLLECTIONS_PATH/ansible_collections/${collection%.*}/${collection#*.}" ] || need="$need $collection"
           done
-          echo "::error::ansible-galaxy could not reach the collection registry after 4 attempts"
-          exit 1
+
+          if [ -z "$need" ]; then
+            echo "collections already present in cache:$need"
+            exit 0
+          fi
+
+          if ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"; then
+            exit 0
+          fi
+
+          # Galaxy is unavailable. The collections are ordinary git repositories
+          # that publish the same layout, so the lint can still run.
+          echo "::warning::galaxy.ansible.com is unavailable — falling back to git"
+          for collection in $need; do
+            repo="https://github.com/ansible-collections/${collection}.git"
+            ansible-galaxy collection install --force "git+${repo}" -p "$ANSIBLE_COLLECTIONS_PATH"
+          done
 
       - name: Run ansible-lint (production profile)
         env:

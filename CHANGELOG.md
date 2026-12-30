@@ -23,10 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   translator can read them without JSX and the two locales can be diffed.
 
 ### Fixed
-- **`ansible-lint` no longer fails the whole repository on a `galaxy.ansible.com`
-  outage.** The collection install is a required check, so a third-party 503
-  blocked every pull request for a reason none of them caused; it now retries
-  four times with backoff before failing.
+- **`ansible-lint` no longer depends on `galaxy.ansible.com` being up.** The
+  collection install is a required check, so the registry's 503 blocked every
+  pull request in the repository for a reason none of them caused. Collections
+  are now cached by `requirements.yml` hash, and a cold cache falls back to the
+  collections' own git repositories when Galaxy is unreachable.
 
 ### Changed
 - **"Authentik" is gone from the panel's vocabulary**: the sign-in button, the
