@@ -1,16 +1,41 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
 
-/* Dyatel panel: terminal-flavored light/dark-agnostic base. */
-:root {
-  color-scheme: light dark;
+/* Dyatel panel — park tokens only.
+ *
+ * The palette, radii and font stacks live in ./styles/tokens.css, copied from
+ * the Design repository and pinned by DESIGN_PIN. Nothing below may introduce a
+ * colour: the CI gate refuses palette classes and hex literals outside the
+ * token file. */
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: var(--font-sans);
+  }
+
+  /* Focus is never invisible: one ring, one colour, everywhere. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  ::selection {
+    @apply bg-accent text-accent-foreground;
+  }
 }
 
-body {
-  @apply bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 antialiased;
-  font-family: ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Monospace block for rendered configs (wg-quick / xray JSON). */
+/* Rendered wg-quick / xray configs: monospace, scrollable, never re-wrapped. */
 pre.code {
-  @apply bg-zinc-900 text-zinc-100 text-xs rounded-lg p-4 overflow-x-auto whitespace-pre;
+  @apply bg-card text-card-foreground border border-border text-xs rounded-lg p-4
+         overflow-x-auto whitespace-pre;
+  font-family: var(--font-mono);
+}
+
+/* Tables carry numbers; a jittering column is a defect. */
+table {
+  font-variant-numeric: tabular-nums;
 }

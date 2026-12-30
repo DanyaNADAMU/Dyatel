@@ -12,7 +12,7 @@ export default function Events({ isAdmin }: { isAdmin: boolean }) {
   });
 
   if (evs.isPending) return <p className="text-sm opacity-60">{t.loading}</p>;
-  if (evs.isError) return <p className="text-sm text-red-600">{String(evs.error.message)}</p>;
+  if (evs.isError) return <p className="text-sm text-destructive">{String(evs.error.message)}</p>;
   if (evs.data.length === 0) return <p className="text-sm opacity-60">{t.noEvents}</p>;
 
   return (
@@ -32,7 +32,7 @@ export default function Events({ isAdmin }: { isAdmin: boolean }) {
         </thead>
         <tbody>
           {evs.data.map((e) => (
-            <tr key={e.id} className="border-t border-zinc-100 dark:border-zinc-800">
+            <tr key={e.id} className="border-t border-border">
               <td className="py-1.5 pr-4 opacity-70 whitespace-nowrap">
                 {new Date(e.at).toLocaleString()}
               </td>

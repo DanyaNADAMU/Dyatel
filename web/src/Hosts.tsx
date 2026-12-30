@@ -13,7 +13,7 @@ export default function Hosts({ me }: { me: Me }) {
   const [creating, setCreating] = useState(false);
 
   if (hosts.isPending) return <p className="opacity-60">{t.loadingHosts}</p>;
-  if (hosts.isError) return <p className="text-red-600">{String(hosts.error.message)}</p>;
+  if (hosts.isError) return <p className="text-destructive">{String(hosts.error.message)}</p>;
 
   return (
     <div className="space-y-6">
@@ -22,7 +22,7 @@ export default function Hosts({ me }: { me: Me }) {
         <div className="flex flex-wrap gap-2">
           <ConnectMachine />
           <button
-            className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 text-sm font-medium hover:opacity-90"
+            className="rounded-lg bg-primary text-primary-foreground px-3.5 py-2 text-sm font-medium hover:opacity-90"
             onClick={() => setCreating(true)}
           >
             {t.addHost}
@@ -46,15 +46,15 @@ function Badge({ r }: { r: "owner" | "admin" }) {
   const { t } = useI18n();
   const cls =
     r === "owner"
-      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-      : "bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300";
+      ? "bg-success/15 text-success"
+      : "bg-muted text-muted-foreground";
   const text = r === "owner" ? t.roleOwner : t.roleAdmin;
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${cls}`}>{text}</span>;
 }
 
 function stateDot(state: string) {
   // Reconciled states are green; anything else (pending, suspended) is amber.
-  return state === "active" ? "bg-emerald-500" : "bg-amber-500";
+  return state === "active" ? "bg-success" : "bg-warning";
 }
 
 function HostCard({ host, me }: { host: Host; me: Me }) {
@@ -78,7 +78,7 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
   });
 
   return (
-    <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 space-y-4">
+    <div className="rounded-xl border border-border bg-card p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -94,28 +94,28 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
         {canManage && (
           <div className="flex flex-wrap gap-2 text-sm">
             <button
-              className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              className="rounded-lg border border-border px-3 py-1.5 hover:bg-accent"
               onClick={() => setEditing(true)}
             >
               {t.edit}
             </button>
             {host.state === "active" ? (
               <button
-                className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                className="rounded-lg border border-border px-3 py-1.5 hover:bg-accent"
                 onClick={() => setState.mutate("suspended")}
               >
                 {t.suspend}
               </button>
             ) : (
               <button
-                className="rounded-lg border border-emerald-400 text-emerald-700 dark:text-emerald-300 px-3 py-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                className="rounded-lg border border-success/40 text-success px-3 py-1.5 hover:bg-success/10"
                 onClick={() => setState.mutate("active")}
               >
                 {t.activate}
               </button>
             )}
             <button
-              className="rounded-lg border border-red-300 text-red-700 dark:text-red-300 px-3 py-1.5 hover:bg-red-50 dark:hover:bg-red-950"
+              className="rounded-lg border border-destructive/40 text-destructive px-3 py-1.5 hover:bg-destructive/10"
               onClick={() => {
                 if (confirm(`${t.confirmDeleteHost} ${host.name}?`)) del.mutate();
               }}
@@ -131,7 +131,7 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
       <div className="flex flex-wrap gap-2 text-sm">
         {canManage && (
           <button
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="rounded-lg border border-border px-3 py-1.5 hover:bg-accent"
             onClick={() => setShowClient((v) => !v)}
           >
             {showClient ? t.hideClientCfg : t.showClientCfg}
@@ -139,7 +139,7 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
         )}
         {canManage && isXray && (
           <button
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="rounded-lg border border-border px-3 py-1.5 hover:bg-accent"
             onClick={() => setShowXray((v) => !v)}
           >
             {showXray ? t.hideXrayCfg : t.showXrayCfg}
@@ -168,7 +168,7 @@ function HostCard({ host, me }: { host: Host; me: Me }) {
       )}
       {r === "owner" && !isXray && <Onboarding host={host} />}
       {(del.isError || setState.isError) && (
-        <p className="text-xs text-red-600">{String((del.error ?? setState.error)?.message)}</p>
+        <p className="text-xs text-destructive">{String((del.error ?? setState.error)?.message)}</p>
       )}
       {editing && <EditHost host={host} onClose={() => setEditing(false)} />}
     </div>
@@ -212,18 +212,18 @@ function ConfigBlock({
         {t.renderedConfig} — {label}
       </p>
       {q.isPending && <p className="text-xs opacity-60">{t.rendering}</p>}
-      {q.isError && <p className="text-xs text-red-600">{String(q.error.message)}</p>}
+      {q.isError && <p className="text-xs text-destructive">{String(q.error.message)}</p>}
       {q.data && (
         <div className="relative">
           <div className="absolute right-2 top-2 flex gap-1">
             <button
-              className="text-xs rounded bg-zinc-800 text-zinc-200 px-2 py-1 hover:bg-zinc-700"
+              className="text-xs rounded bg-secondary text-secondary-foreground px-2 py-1 hover:bg-secondary/80"
               onClick={download}
             >
               {t.downloadConfig}
             </button>
             <button
-              className="text-xs rounded bg-zinc-800 text-zinc-200 px-2 py-1 hover:bg-zinc-700"
+              className="text-xs rounded bg-secondary text-secondary-foreground px-2 py-1 hover:bg-secondary/80"
               onClick={() => void navigator.clipboard.writeText(q.data)}
             >
               {t.copy}
@@ -237,7 +237,7 @@ function ConfigBlock({
 }
 
 // ConnectMachine prints the one command a fresh machine runs. No token is
-// minted here: `setup` signs in through Authentik's device grant, shows a code
+// minted here: `setup` signs in through the SSO device grant, shows a code
 // and stores a read-only token for the host it creates. Nothing secret is
 // displayed in the panel, so nothing has to be revoked afterwards.
 function ConnectMachine() {
@@ -253,17 +253,17 @@ function ConnectMachine() {
   return (
     <div className="text-sm">
       <button
-        className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3.5 py-2 font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        className="rounded-lg border border-border px-3.5 py-2 font-medium hover:bg-accent"
         onClick={() => setOpen((v) => !v)}
       >
         {open ? t.hideConnectMachine : t.connectMachine}
       </button>
       {open && (
-        <div className="mt-2 w-full space-y-2 rounded-lg border border-zinc-300 dark:border-zinc-700 p-3">
+        <div className="mt-2 w-full space-y-2 rounded-lg border border-border p-3">
           <p className="text-xs opacity-70">{t.connectMachineHint}</p>
           <div className="relative">
             <button
-              className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
+              className="absolute right-2 top-2 rounded bg-secondary text-secondary-foreground px-2 py-1 text-xs hover:bg-secondary/80"
               onClick={copy}
             >
               {copied ? t.copied : t.copy}
@@ -322,7 +322,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
   return (
     <div className="space-y-2">
       {canCreate && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-800/40">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs">
           <span className="opacity-70">{t.hostDNSTitle}</span>
           {hostDNS ? (
             <>
@@ -339,14 +339,14 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
           ) : (
             <>
               <input
-                className="rounded border border-zinc-300 bg-transparent px-2 py-1 font-mono dark:border-zinc-700"
+                className="rounded border border-border bg-transparent px-2 py-1 font-mono dark:border-border"
                 placeholder={t.dnsNamePlaceholder}
                 value={hostName}
                 onChange={(e) => setHostName(e.target.value)}
               />
               <button
                 type="button"
-                className="rounded bg-zinc-900 px-2 py-1 text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+                className="rounded bg-primary text-primary-foreground px-2 py-1 disabled:opacity-50"
                 disabled={!hostName.trim() || setHostDNS.isPending}
                 onClick={() => setHostDNS.mutate(hostName.trim())}
               >
@@ -355,7 +355,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
             </>
           )}
           {(setHostDNS.isError || delHostDNS.isError) && (
-            <span className="text-red-600">
+            <span className="text-destructive">
               {String((setHostDNS.error ?? delHostDNS.error)?.message)}
             </span>
           )}
@@ -366,7 +366,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
         {canCreate && <ForwardForm hostId={hostId} />}
       </div>
       {fs.isPending && <p className="text-xs opacity-60">…</p>}
-      {fs.isError && <p className="text-xs text-red-600">{String(fs.error.message)}</p>}
+      {fs.isError && <p className="text-xs text-destructive">{String(fs.error.message)}</p>}
       {fs.data && fs.data.length === 0 && (
         <p className="text-xs opacity-60">{t.noForwards}</p>
       )}
@@ -375,7 +375,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
           {fs.data?.map((f) => {
             const dns = dnsByFwd.get(f.id);
             return (
-              <tr key={f.id} className="border-t border-zinc-100 dark:border-zinc-800">
+              <tr key={f.id} className="border-t border-border">
                 <td className="py-1.5 pr-4 font-mono text-xs">
                   :{f.public_port} → :{f.target_port} {f.proto}
                 </td>
@@ -385,7 +385,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
                     <span className="inline-flex items-center gap-1.5 font-mono text-xs">
                       <button
                         type="button"
-                        className="rounded bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 hover:opacity-80"
+                        className="rounded bg-muted px-2 py-0.5 hover:opacity-80"
                         onClick={() =>
                           void navigator.clipboard.writeText(`${dns.name}:${f.public_port}`)
                         }
@@ -396,7 +396,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
                       {canCreate && (
                         <button
                           type="button"
-                          className="text-red-600 hover:underline"
+                          className="text-destructive hover:underline"
                           onClick={() => delDNS.mutate(f.id)}
                           title={t.dnsRemove}
                         >
@@ -411,7 +411,7 @@ function Forwards({ hostId, canCreate }: { hostId: string; canCreate: boolean })
                 {canCreate && (
                   <td className="py-1.5 text-right">
                     <button
-                      className="text-xs text-red-600 hover:underline"
+                      className="text-xs text-destructive hover:underline"
                       onClick={() => del.mutate(f.id)}
                     >
                       {t.deleteLower}
@@ -445,7 +445,7 @@ function ForwardDNSForm({ hostId, forwardId }: { hostId: string; forwardId: stri
     return (
       <button
         type="button"
-        className="text-xs rounded border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        className="text-xs rounded border border-border px-2 py-0.5 hover:bg-accent"
         onClick={() => setOpen(true)}
       >
         {t.dnsBind}
@@ -462,14 +462,14 @@ function ForwardDNSForm({ hostId, forwardId }: { hostId: string; forwardId: stri
       }}
     >
       <input
-        className="w-36 rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-0.5 font-mono"
+        className="w-36 rounded border border-border bg-transparent px-2 py-0.5 font-mono"
         placeholder={t.dnsPlaceholder}
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
       <button
         type="submit"
-        className="rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-2 py-0.5 font-medium"
+        className="rounded bg-primary text-primary-foreground px-2 py-0.5 font-medium"
         disabled={setDNS.isPending || !name.trim()}
       >
         {t.dnsSave}
@@ -477,7 +477,7 @@ function ForwardDNSForm({ hostId, forwardId }: { hostId: string; forwardId: stri
       <button type="button" className="underline opacity-60" onClick={() => setOpen(false)}>
         {t.cancel}
       </button>
-      {setDNS.isError && <span className="text-red-600">{String(setDNS.error.message)}</span>}
+      {setDNS.isError && <span className="text-destructive">{String(setDNS.error.message)}</span>}
     </form>
   );
 }
@@ -511,7 +511,7 @@ function ForwardForm({ hostId }: { hostId: string }) {
   if (!open)
     return (
       <button
-        className="text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 px-2.5 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        className="text-xs rounded-lg border border-border px-2.5 py-1 hover:bg-accent"
         onClick={() => setOpen(true)}
       >
         {t.addForwardBtn}
@@ -526,19 +526,19 @@ function ForwardForm({ hostId }: { hostId: string }) {
       }}
     >
       <input
-        className="w-20 rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1"
+        className="w-20 rounded border border-border bg-transparent px-2 py-1"
         placeholder={t.pubPort}
         value={pub}
         onChange={(e) => setPub(e.target.value)}
       />
       <input
-        className="w-20 rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1"
+        className="w-20 rounded border border-border bg-transparent px-2 py-1"
         placeholder={t.tgtPort}
         value={tgt}
         onChange={(e) => setTgt(e.target.value)}
       />
       <select
-        className="rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-1.5 py-1"
+        className="rounded border border-border bg-transparent px-1.5 py-1"
         value={proto}
         onChange={(e) => setProto(e.target.value)}
       >
@@ -546,13 +546,13 @@ function ForwardForm({ hostId }: { hostId: string }) {
         <option value="udp">udp</option>
       </select>
       <input
-        className="w-24 rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1"
+        className="w-24 rounded border border-border bg-transparent px-2 py-1"
         placeholder={t.label}
         value={label}
         onChange={(e) => setLabel(e.target.value)}
       />
       <button
-        className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-2.5 py-1 font-medium"
+        className="rounded-lg bg-primary text-primary-foreground px-2.5 py-1 font-medium"
         type="submit"
       >
         {t.add}
@@ -560,7 +560,7 @@ function ForwardForm({ hostId }: { hostId: string }) {
       <button type="button" className="underline opacity-60" onClick={() => setOpen(false)}>
         {t.cancel}
       </button>
-      {create.isError && <span className="text-red-600">{String(create.error.message)}</span>}
+      {create.isError && <span className="text-destructive">{String(create.error.message)}</span>}
     </form>
   );
 }
@@ -596,9 +596,9 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
   });
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-6 z-50">
+    <div className="fixed inset-0 bg-scrim/60 flex items-center justify-center p-6 z-50">
       <form
-        className="rounded-xl bg-white dark:bg-zinc-900 p-6 w-full max-w-md space-y-4 max-h-[90vh] overflow-y-auto"
+        className="rounded-xl bg-card p-6 w-full max-w-md space-y-4 max-h-[90vh] overflow-y-auto"
         onSubmit={(e) => {
           e.preventDefault();
           create.mutate();
@@ -607,19 +607,19 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
         <h2 className="text-lg font-medium">{t.registerHostTitle}</h2>
         <p className="text-xs opacity-60">{t.byokNote}</p>
         <input
-          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           placeholder={t.namePlaceholder}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <input
-          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm font-mono"
+          className="w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm font-mono"
           placeholder={t.pubKeyPlaceholder}
           value={pub}
           onChange={(e) => setPub(e.target.value)}
         />
         <select
-          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           value={transport}
           onChange={(e) => setTransport(e.target.value)}
         >
@@ -633,33 +633,33 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
           </summary>
           <div className="mt-2 space-y-2">
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5"
               placeholder={t.keepalivePlaceholder}
               value={keepalive}
               onChange={(e) => setKeepalive(e.target.value)}
             />
             {isAdmin && (
               <input
-                className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5"
+                className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5"
                 placeholder={t.nodePlaceholder}
                 value={node}
                 onChange={(e) => setNode(e.target.value)}
               />
             )}
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5 font-mono"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5 font-mono"
               placeholder={t.prefV4Placeholder}
               value={pref4}
               onChange={(e) => setPref4(e.target.value)}
             />
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5 font-mono"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5 font-mono"
               placeholder={t.prefV6Placeholder}
               value={pref6}
               onChange={(e) => setPref6(e.target.value)}
             />
             <input
-              className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-1.5 font-mono"
+              className="w-full rounded-lg border border-border bg-transparent px-3 py-1.5 font-mono"
               placeholder={t.prefPortPlaceholder}
               value={prefPort}
               onChange={(e) => setPrefPort(e.target.value)}
@@ -668,18 +668,18 @@ function CreateHost({ isAdmin, onClose }: { isAdmin: boolean; onClose: () => voi
           </div>
         </details>
 
-        {create.isError && <p className="text-xs text-red-600">{String(create.error.message)}</p>}
+        {create.isError && <p className="text-xs text-destructive">{String(create.error.message)}</p>}
         <div className="flex justify-end gap-2 text-sm">
           <button
             type="button"
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3.5 py-2"
+            className="rounded-lg border border-border px-3.5 py-2"
             onClick={onClose}
           >
             {t.cancel}
           </button>
           <button
             type="submit"
-            className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 font-medium disabled:opacity-50"
+            className="rounded-lg bg-primary text-primary-foreground px-3.5 py-2 font-medium disabled:opacity-50"
             disabled={!name}
           >
             {t.create}
@@ -711,9 +711,9 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
   });
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-6 z-50">
+    <div className="fixed inset-0 bg-scrim/60 flex items-center justify-center p-6 z-50">
       <form
-        className="rounded-xl bg-white dark:bg-zinc-900 p-6 w-full max-w-md space-y-4"
+        className="rounded-xl bg-card p-6 w-full max-w-md space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           save.mutate();
@@ -723,29 +723,29 @@ function EditHost({ host, onClose }: { host: Host; onClose: () => void }) {
           {t.editHostTitle}: {host.name}
         </h2>
         <input
-          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           placeholder={t.endpointPlaceholder}
           value={endpoint}
           onChange={(e) => setEndpoint(e.target.value)}
         />
         <input
-          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="w-full rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           placeholder={t.keepalivePlaceholder}
           value={keepalive}
           onChange={(e) => setKeepalive(e.target.value)}
         />
-        {save.isError && <p className="text-xs text-red-600">{String(save.error.message)}</p>}
+        {save.isError && <p className="text-xs text-destructive">{String(save.error.message)}</p>}
         <div className="flex justify-end gap-2 text-sm">
           <button
             type="button"
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3.5 py-2"
+            className="rounded-lg border border-border px-3.5 py-2"
             onClick={onClose}
           >
             {t.cancel}
           </button>
           <button
             type="submit"
-            className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 font-medium"
+            className="rounded-lg bg-primary text-primary-foreground px-3.5 py-2 font-medium"
           >
             {t.save}
           </button>
@@ -799,7 +799,7 @@ function Onboarding({ host }: { host: Host }) {
       <div className="mt-2 space-y-2">
         <div className="relative">
           <button
-            className="absolute right-2 top-2 rounded bg-zinc-800 text-zinc-200 px-2 py-1 text-xs hover:bg-zinc-700"
+            className="absolute right-2 top-2 rounded bg-secondary text-secondary-foreground px-2 py-1 text-xs hover:bg-secondary/80"
             onClick={() => copy(lines, host.id)}
           >
             {copied === host.id ? t.copied : t.copy}
@@ -808,7 +808,7 @@ function Onboarding({ host }: { host: Host }) {
         </div>
         <div className="relative">
           <button
-            className="absolute right-2 top-2 rounded bg-emerald-700 text-white px-2 py-1 text-xs hover:bg-emerald-600"
+            className="absolute right-2 top-2 rounded bg-success text-success-foreground px-2 py-1 text-xs hover:bg-success/90"
             onClick={() => copy(rootless, `${host.id}-rootless`)}
           >
             {copied === `${host.id}-rootless` ? t.copied : t.copy}

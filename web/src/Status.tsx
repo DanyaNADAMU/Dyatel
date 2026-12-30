@@ -47,7 +47,7 @@ export default function Status() {
   });
 
   if (s.isPending) return <p className="opacity-60">{t.statusLoading}</p>;
-  if (s.isError) return <p className="text-red-600">{String(s.error.message)}</p>;
+  if (s.isError) return <p className="text-destructive">{String(s.error.message)}</p>;
 
   const checkedAt = typeof s.data._checked_at === "string" ? s.data._checked_at : null;
   const dns = s.data._dns;
@@ -85,9 +85,9 @@ export default function Status() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {rec.isSuccess && <span className="text-xs text-emerald-600">{t.reconcileQueued}</span>}
+          {rec.isSuccess && <span className="text-xs text-success">{t.reconcileQueued}</span>}
           <button
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+            className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
             disabled={rec.isPending}
             onClick={() => rec.mutate()}
           >
@@ -97,13 +97,13 @@ export default function Status() {
       </div>
 
       {globalErr && (
-        <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-700 dark:text-red-300 font-mono">
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive font-mono">
           {globalErr}
         </div>
       )}
 
       {dns?.last_error && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-800 dark:text-amber-300 font-mono">
+        <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning font-mono">
           {t.dnsError}: {dns.last_error}
         </div>
       )}
@@ -125,11 +125,11 @@ export default function Status() {
             </thead>
             <tbody>
               {hosts.map((h) => (
-                <tr key={h.name} className="border-t border-zinc-100 dark:border-zinc-800 align-top">
+                <tr key={h.name} className="border-t border-border align-top">
                   <td className="py-2 pr-4 font-medium">
                     <span
                       className={`inline-block h-2 w-2 rounded-full mr-2 ${
-                        h.state === "active" ? "bg-emerald-500" : "bg-amber-500"
+                        h.state === "active" ? "bg-success" : "bg-warning"
                       }`}
                     />
                     {h.name}
@@ -140,7 +140,7 @@ export default function Status() {
                   <td className="py-2 pr-4">
                     <PeerCell peer={h.endpoints?.client} neverLabel={t.never} />
                   </td>
-                  <td className="py-2 font-mono text-xs text-red-600">{h.last_error || "—"}</td>
+                  <td className="py-2 font-mono text-xs text-destructive">{h.last_error || "—"}</td>
                 </tr>
               ))}
             </tbody>

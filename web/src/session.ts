@@ -1,5 +1,5 @@
 // Panel-side credential holder. Two shapes exist on purpose:
-//  - oidc  — normal humans, access token from Authentik code flow (PKCE);
+//  - oidc  — normal humans, access token from the SSO code flow (PKCE);
 //  - basic — the single break-glass fallback admin (RFC §3.1), kept only in
 //            sessionStorage so it dies with the tab and never hits disk.
 //

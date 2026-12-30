@@ -51,13 +51,13 @@ export default function Tokens() {
         }}
       >
         <input
-          className="flex-1 min-w-48 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="flex-1 min-w-48 rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           placeholder={t.tokenLabelPlaceholder}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />
         <select
-          className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+          className="rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
           value={scope}
           onChange={(e) => {
             const next = e.target.value as "full" | "host_read";
@@ -70,7 +70,7 @@ export default function Tokens() {
         </select>
         {needsHost && (
           <select
-            className="min-w-40 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm"
+            className="min-w-40 rounded-lg border border-border bg-transparent px-3 py-2 text-sm"
             value={hostId}
             onChange={(e) => setHostId(e.target.value)}
           >
@@ -83,7 +83,7 @@ export default function Tokens() {
           </select>
         )}
         <button
-          className="rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3.5 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+          className="rounded-lg bg-primary text-primary-foreground px-3.5 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50"
           type="submit"
           disabled={create.isPending || !label.trim() || (needsHost && !hostId)}
         >
@@ -91,19 +91,19 @@ export default function Tokens() {
         </button>
       </form>
       <p className="text-xs opacity-60">{t.scopeHint}</p>
-      {create.isError && <p className="text-xs text-red-600">{String(create.error.message)}</p>}
+      {create.isError && <p className="text-xs text-destructive">{String(create.error.message)}</p>}
 
       {minted && (
-        <div className="rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/40 p-4 space-y-2">
+        <div className="rounded-xl border border-warning/40 bg-warning/10 p-4 space-y-2">
           <p className="text-sm font-medium">
             “{minted.label}” — {t.tokenCopyOnce}
           </p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 break-all rounded bg-white dark:bg-zinc-900 px-3 py-2 text-xs font-mono">
+            <code className="flex-1 break-all rounded bg-card px-3 py-2 text-xs font-mono">
               {minted.token}
             </code>
             <button
-              className="rounded-lg border border-amber-500 px-3 py-1.5 text-xs font-medium"
+              className="rounded-lg border border-warning/50 px-3 py-1.5 text-xs font-medium"
               onClick={() => void navigator.clipboard.writeText(minted.token)}
             >
               {t.copy}
@@ -116,7 +116,7 @@ export default function Tokens() {
       )}
 
       {tokens.isPending && <p className="text-sm opacity-60">{t.loading}</p>}
-      {tokens.isError && <p className="text-sm text-red-600">{String(tokens.error.message)}</p>}
+      {tokens.isError && <p className="text-sm text-destructive">{String(tokens.error.message)}</p>}
       {tokens.data && tokens.data.length === 0 && <p className="text-sm opacity-60">{t.noTokens}</p>}
       {tokens.data && tokens.data.length > 0 && (
         <table className="w-full text-sm">
@@ -133,7 +133,7 @@ export default function Tokens() {
           </thead>
           <tbody>
             {tokens.data.map((tok) => (
-              <tr key={tok.id} className="border-t border-zinc-100 dark:border-zinc-800">
+              <tr key={tok.id} className="border-t border-border">
                 <td className="py-1.5 pr-4 font-medium">{tok.label}</td>
                 <td className="py-1.5 pr-4 opacity-80">
                   {tok.scope === "host_read" ? t.scopeHostRead : t.scopeFull}
@@ -145,9 +145,9 @@ export default function Tokens() {
                 </td>
                 <td className="py-1.5 pr-4">
                   {tok.revoked_at ? (
-                    <span className="text-zinc-500">{t.stateRevoked}</span>
+                    <span className="text-muted-foreground">{t.stateRevoked}</span>
                   ) : (
-                    <span className="text-emerald-700 dark:text-emerald-400">{t.stateActive}</span>
+                    <span className="text-success">{t.stateActive}</span>
                   )}
                 </td>
                 <td className="py-1.5 pr-4 opacity-70">{fmt(tok.last_used_at)}</td>
@@ -155,7 +155,7 @@ export default function Tokens() {
                 <td className="py-1.5 text-right">
                   {!tok.revoked_at && (
                     <button
-                      className="text-xs text-red-600 hover:underline"
+                      className="text-xs text-destructive hover:underline"
                       onClick={() => {
                         if (confirm(`${t.confirmRevoke} ${tok.label}? ${t.scriptsStop}`))
                           revoke.mutate(tok.id);
@@ -170,7 +170,7 @@ export default function Tokens() {
           </tbody>
         </table>
       )}
-      {revoke.isError && <p className="text-xs text-red-600">{String(revoke.error.message)}</p>}
+      {revoke.isError && <p className="text-xs text-destructive">{String(revoke.error.message)}</p>}
     </div>
   );
 }

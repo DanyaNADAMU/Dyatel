@@ -112,6 +112,24 @@ jobs:
       - name: Type-check and production build
         run: npm run build
 
+  web-style-drift:
+    # The park's tokens are copied, not imported, so the copy can silently go
+    # stale or be bypassed by a hand-written zinc-700. Both failures are cheap
+    # to detect and expensive to notice in review, so they fail the build.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Semantic tokens only, token copy matches the pin
+        run: node scripts/check-style-drift.mjs
+
   ansible-lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -124,15 +142,53 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Install Ansible collections and ansible-lint
+      # Collections are the only reason this job needs the network, and
+      # galaxy.ansible.com is a third party that was answering 503 for hours on
+      # 2026-12-30 — long enough to block every pull request in the repository
+      # through a required check none of them had touched. A warm cache removes
+      # the dependency for the common case; the git fallback removes it for the
+      # cold one.
+      - name: Cache Ansible collections
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ansible-collections
+          key: ansible-collections-${{ hashFiles('ansible/requirements.yml') }}
+
+      - name: Install ansible-lint
+        run: |
+          set -euo pipefail
+          uv tool install --with ansible-core ansible-lint
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Ansible collections
         env:
           ANSIBLE_COLLECTIONS_PATH: ${{ runner.temp }}/ansible-collections
         run: |
           set -euo pipefail
-          uv tool install --with ansible-core ansible-lint
           export PATH="$HOME/.local/bin:$PATH"
           mkdir -p "$ANSIBLE_COLLECTIONS_PATH"
-          ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"
+
+          need=""
+          for collection in $(sed -n 's/^ *- *name: *//p' ansible/requirements.yml); do
+            [ -d "$ANSIBLE_COLLECTIONS_PATH/ansible_collections/${collection%.*}/${collection#*.}" ] || need="$need $collection"
+          done
+
+          if [ -z "$need" ]; then
+            echo "collections already present in cache:$need"
+            exit 0
+          fi
+
+          if ansible-galaxy collection install --force -r ansible/requirements.yml -p "$ANSIBLE_COLLECTIONS_PATH"; then
+            exit 0
+          fi
+
+          # Galaxy is unavailable. The collections are ordinary git repositories
+          # that publish the same layout, so the lint can still run.
+          echo "::warning::galaxy.ansible.com is unavailable — falling back to git"
+          for collection in $need; do
+            repo="https://github.com/ansible-collections/${collection}.git"
+            ansible-galaxy collection install --force "git+${repo}" -p "$ANSIBLE_COLLECTIONS_PATH"
+          done
 
       - name: Run ansible-lint (production profile)
         env:
